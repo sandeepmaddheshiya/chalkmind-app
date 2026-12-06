@@ -6,7 +6,7 @@ import 'package:boardflow/app/app.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  for (final size in const [Size(360, 740), Size(412, 915), Size(780, 360), Size(800, 1280), Size(1920, 1080)]) {
+  for (final size in const [Size(320, 640), Size(600, 960), Size(640, 400), Size(360, 740), Size(412, 915), Size(780, 360), Size(800, 1280), Size(1920, 1080)]) {
     testWidgets('home $size', (tester) async {
       SharedPreferences.setMockInitialValues({'onboarding.completed.v1': true});
       tester.view.physicalSize = size;
