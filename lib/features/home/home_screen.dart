@@ -181,26 +181,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               semanticLabel: 'Chalkmind logo',
             ),
             const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Chalkmind',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 17,
-                    letterSpacing: -0.4,
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Chalkmind',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                      letterSpacing: -0.4,
+                    ),
                   ),
-                ),
-                Text(
-                  'AI Whiteboard',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.grey.shade500,
-                    fontWeight: FontWeight.w500,
+                  Text(
+                    'AI Whiteboard',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.grey.shade500,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
@@ -230,20 +236,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onPressed: _importPdf,
             ),
           const SizedBox(width: 8),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+          if (MediaQuery.sizeOf(context).width < 600)
+            IconButton.filled(
+              tooltip: 'New Board',
+              icon: const Icon(Icons.add_rounded),
+              onPressed: () => _openNewBoard(),
+            )
+          else
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text(
+                'New Board',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              onPressed: () => _openNewBoard(),
             ),
-            icon: const Icon(Icons.add_rounded, size: 18),
-            label: const Text(
-              'New Board',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-            ),
-            onPressed: () => _openNewBoard(),
-          ),
           const SizedBox(width: 8),
           IconButton(
             icon: const Icon(Icons.help_outline_rounded, size: 20),
@@ -327,12 +343,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Canvas Templates',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.2,
+                  const Flexible(
+                    child: Text(
+                      'Canvas Templates',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
+                      ),
                     ),
                   ),
                   Text(

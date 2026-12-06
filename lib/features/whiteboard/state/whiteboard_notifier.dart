@@ -173,6 +173,10 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
     state = state.copyWith(selectedFontSize: size.clamp(12.0, 72.0));
   }
 
+  void setEraserRadius(double r) {
+    state = state.copyWith(eraserRadius: r.clamp(6.0, 60.0));
+  }
+
   void toggleLeftHanded() {
     state = state.copyWith(isLeftHanded: !state.isLeftHanded);
   }

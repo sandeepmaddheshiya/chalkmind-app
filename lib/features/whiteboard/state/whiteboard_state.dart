@@ -14,6 +14,9 @@ class WhiteboardState {
   final double selectedStrokeWidth;
   final bool isShapeFilled;
   final double selectedFontSize;
+
+  /// Eraser radius in canvas units.
+  final double eraserRadius;
   final Set<String> selectedObjectIds;
   final bool canUndo;
   final bool canRedo;
@@ -48,6 +51,7 @@ class WhiteboardState {
     this.selectedStrokeWidth = 3.5,
     this.isShapeFilled = false,
     this.selectedFontSize = 22.0,
+    this.eraserRadius = 18.0,
     this.selectedObjectIds = const {},
     this.canUndo = false,
     this.canRedo = false,
@@ -82,6 +86,7 @@ class WhiteboardState {
     double? selectedStrokeWidth,
     bool? isShapeFilled,
     double? selectedFontSize,
+    double? eraserRadius,
     Set<String>? selectedObjectIds,
     bool? canUndo,
     bool? canRedo,
@@ -109,6 +114,7 @@ class WhiteboardState {
       selectedStrokeWidth: selectedStrokeWidth ?? this.selectedStrokeWidth,
       isShapeFilled: isShapeFilled ?? this.isShapeFilled,
       selectedFontSize: selectedFontSize ?? this.selectedFontSize,
+      eraserRadius: eraserRadius ?? this.eraserRadius,
       selectedObjectIds: selectedObjectIds ?? this.selectedObjectIds,
       canUndo: canUndo ?? this.canUndo,
       canRedo: canRedo ?? this.canRedo,
@@ -165,6 +171,8 @@ class WhiteboardState {
     ToolType.pencil: ToolPreset(colorValue: 0xFF4B5563, strokeWidth: 2.0),
     ToolType.marker: ToolPreset(colorValue: 0xFF1E3A8A, strokeWidth: 8.0),
     ToolType.highlighter: ToolPreset(colorValue: 0xFFFACC15, strokeWidth: 22.0),
+    ToolType.shape: ToolPreset(colorValue: 0xFF111827, strokeWidth: 3.0),
+    ToolType.text: ToolPreset(colorValue: 0xFF111827, strokeWidth: 3.5),
   };
 }
 

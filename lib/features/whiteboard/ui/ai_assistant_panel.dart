@@ -200,7 +200,9 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
         // On a page, keep the whole diagram on the sheet (content outside
         // it is hidden).
         if (!ref.read(whiteboardControllerProvider).isInfiniteCanvas) {
-          elements = elements.fitInto(BackgroundPainter.defaultPageRect.deflate(30));
+          elements = elements.fitInto(
+            BackgroundPainter.defaultPageRect.deflate(30),
+          );
         }
         ref
             .read(whiteboardControllerProvider.notifier)

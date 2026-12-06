@@ -33,12 +33,11 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
   final _moreKey = GlobalKey(debugLabel: 'tour-more');
   final _bottomBarKey = GlobalKey(debugLabel: 'tour-bottom');
   final _toolKeys = <ToolType, GlobalKey>{
-    ToolType.pen: GlobalKey(debugLabel: 'tour-pen'),
-    ToolType.highlighter: GlobalKey(debugLabel: 'tour-highlighter'),
-    ToolType.strokeEraser: GlobalKey(debugLabel: 'tour-eraser'),
-    ToolType.shape: GlobalKey(debugLabel: 'tour-shapes'),
-    ToolType.select: GlobalKey(debugLabel: 'tour-select'),
+    for (final t in WhiteboardToolbar.tools)
+      t.$1: GlobalKey(debugLabel: 'tool-${t.$1.name}'),
   };
+  final _stackKey = GlobalKey(debugLabel: 'board-stack');
+  final _panelKey = GlobalKey(debugLabel: 'tool-options');
   bool _tourRunning = false;
 
   @override
@@ -73,7 +72,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         icon: Icons.edit_rounded,
         title: 'Write and draw',
         body:
-            'Pen, pencil and marker. Tap the round colour button above to change colour and thickness.',
+            'Pen, pencil and marker. Tap the selected tool again (or long-press any tool) for its own colour and thickness.',
       ),
       CoachStep(
         target: _toolKeys[ToolType.highlighter],
@@ -87,7 +86,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         icon: Icons.auto_fix_normal_rounded,
         title: 'Eraser',
         body:
-            'Swipe to erase whole strokes. Tap the eraser again to erase only the part you touch.',
+            'Swipe to erase whole strokes. Tap the eraser again to switch to partial erasing or change its size.',
       ),
       CoachStep(
         target: _toolKeys[ToolType.shape],
@@ -122,7 +121,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         title: 'More actions',
         body: compact
             ? 'Import PDF pages, export or share, smart recognition settings, and replay this tour.'
-            : 'Import PDF pages, export or share, smart recognition settings, canvas mode and colours.',
+            : 'Import PDF pages, export or share, smart recognition settings, page background and canvas mode.',
       ),
       CoachStep(
         target: _bottomBarKey,
@@ -162,9 +161,16 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
   bool _isAssistantOpen = false;
   ToolType? _toolBeforeSpacePan;
   bool _isLeaving = false;
-  bool _isPropertiesOpen = false;
   bool _isToolbarVisible = true;
-  Offset? _toolbarPosition;
+
+  /// Tool whose options panel is open (null = closed).
+  ToolType? _optionsFor;
+
+  // Toolbar placement, kept relative to the nearer side so it stays docked
+  // when the screen rotates or resizes.
+  bool? _toolbarOnRight;
+  double _toolbarInset = 12;
+  double _toolbarTop = 12;
 
   @override
   void dispose() {
@@ -362,6 +368,12 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
   }) {
     final primary = Theme.of(context).colorScheme.primary;
     return [
+      if (MediaQuery.sizeOf(context).width < 480)
+        (
+          icon: const Icon(Icons.cloud_done_outlined),
+          label: 'Save board',
+          onTap: () => _save(showSuccess: true),
+        ),
       (
         icon: const Icon(Icons.school_outlined),
         label: 'Show tutorial',
@@ -421,12 +433,12 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         onTap: () => setState(() => _isToolbarVisible = !_isToolbarVisible),
       ),
       (
-        icon: Icon(
-          Icons.palette_outlined,
-          color: _isPropertiesOpen ? primary : null,
-        ),
-        label: 'Colors & Canvas Settings',
-        onTap: _toggleProperties,
+        icon: const Icon(Icons.wallpaper_rounded),
+        label: 'Page & background',
+        onTap: () {
+          _closeOptions();
+          showPageSettingsSheet(context);
+        },
       ),
     ];
   }
@@ -453,24 +465,70 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
     }
   }
 
-  void _toggleProperties() {
-    setState(() {
-      _isPropertiesOpen = !_isPropertiesOpen;
-    });
+  void _closeOptions() {
+    if (_optionsFor != null) setState(() => _optionsFor = null);
   }
 
-  void _onToolbarDragUpdate(DragUpdateDetails details) {
-    final screenSize = MediaQuery.of(context).size;
-    final topPadding = MediaQuery.of(context).padding.top;
+  Rect? _rectOf(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || stack == null || !box.hasSize || !box.attached) {
+      return null;
+    }
+    return box.localToGlobal(Offset.zero, ancestor: stack) & box.size;
+  }
+
+  /// Closes the tool options when the user touches anywhere else.
+  void _onAnyPointerDown(PointerDownEvent e) {
+    if (_optionsFor == null) return;
+    final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stack == null) return;
+    final p = stack.globalToLocal(e.position);
+    for (final k in [_panelKey, _toolbarKey]) {
+      if (_rectOf(k)?.contains(p) ?? false) return;
+    }
+    _closeOptions();
+  }
+
+  Size _toolbarSize(bool compact, [int columns = 1]) =>
+      Size(WhiteboardToolbar.widthFor(compact, columns), 160);
+  int _toolbarColumns = 1;
+
+  /// Distance from the toolbar's top to the open tool's button.
+  double _anchorOffset = 0;
+
+  void _openOptions(ToolType? t) {
+    if (t != null) {
+      final key = _toolKeys[t.isEraser ? ToolType.strokeEraser : t];
+      final b = key == null ? null : _rectOf(key);
+      final bar = _rectOf(_toolbarKey);
+      if (b != null && bar != null) _anchorOffset = b.top - bar.top;
+    }
+    setState(() => _optionsFor = t);
+  }
+
+  void _onToolbarDragUpdate(
+    DragUpdateDetails details,
+    Size body,
+    bool compact,
+  ) {
+    final tb = _toolbarSize(compact, _toolbarColumns);
+    final onRight = _toolbarOnRight ?? true;
+    final left = onRight
+        ? body.width - tb.width - _toolbarInset
+        : _toolbarInset;
+    final newLeft = (left + details.delta.dx).clamp(
+      4.0,
+      (body.width - tb.width - 4).clamp(4.0, double.infinity),
+    );
     setState(() {
-      final cur =
-          _toolbarPosition ?? Offset(screenSize.width - 68, topPadding + 16);
-      _toolbarPosition = Offset(
-        (cur.dx + details.delta.dx).clamp(10.0, screenSize.width - 68),
-        (cur.dy + details.delta.dy).clamp(
-          topPadding + 10,
-          screenSize.height - 420,
-        ),
+      _toolbarOnRight = newLeft + tb.width / 2 > body.width / 2;
+      _toolbarInset = _toolbarOnRight!
+          ? body.width - tb.width - newLeft
+          : newLeft;
+      _toolbarTop = (_toolbarTop + details.delta.dy).clamp(
+        4.0,
+        (body.height - 160).clamp(4.0, double.infinity),
       );
     });
   }
@@ -527,6 +585,30 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
       ),
     );
 
+    // Keep the options panel in step with the tool: switching to another
+    // tool shows that tool's options (or closes the panel if it has none).
+    ref.listen<ToolType>(
+      whiteboardControllerProvider.select((s) => s.currentTool),
+      (prev, next) {
+        if (_optionsFor == null || prev == next) return;
+        _openOptions(toolHasOptions(next) ? next : null);
+      },
+    );
+    // The dock button moves the toolbar to the other side.
+    ref.listen<bool>(
+      whiteboardControllerProvider.select((s) => s.isLeftHanded),
+      (prev, next) {
+        if (prev == next) return;
+        setState(() {
+          _toolbarOnRight = !next;
+          _toolbarInset = 12;
+        });
+      },
+    );
+
+    // Narrow phones: fewer app-bar buttons so the title still fits.
+    final narrow = MediaQuery.sizeOf(context).width < 480;
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -538,6 +620,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         onKeyEvent: _onKey,
         child: Scaffold(
           appBar: AppBar(
+            titleSpacing: narrow ? 0 : null,
             leading: IconButton(
               icon: const Icon(Icons.arrow_back_rounded),
               tooltip: 'Back to Home',
@@ -558,8 +641,14 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  const Icon(Icons.edit_outlined, size: 16, color: Colors.grey),
+                  if (!narrow) ...[
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.edit_outlined,
+                      size: 16,
+                      color: Colors.grey,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -594,18 +683,19 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
 
               const SizedBox(width: 4),
 
-              // Save Button
-              IconButton(
-                icon: state.isSaving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.cloud_done_outlined),
-                tooltip: 'Save Board (Ctrl+S)',
-                onPressed: () => _save(showSuccess: true),
-              ),
+              // Save Button (in the menu on narrow phones)
+              if (!narrow)
+                IconButton(
+                  icon: state.isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.cloud_done_outlined),
+                  tooltip: 'Save Board (Ctrl+S)',
+                  onPressed: () => _save(showSuccess: true),
+                ),
 
               // AI Assistant (board-aware tutor, generator, diagram maker)
               IconButton(
@@ -671,156 +761,210 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
               const SizedBox(width: 8),
             ],
           ),
-          body: Builder(
-            builder: (context) {
-              final screenSize = MediaQuery.of(context).size;
-              final topPadding = MediaQuery.of(context).padding.top;
+          body: LayoutBuilder(
+            builder: (context, constraints) {
+              final body = constraints.biggest;
+              final media = MediaQuery.of(context);
               final isDark = Theme.of(context).brightness == Brightness.dark;
+              final compact = media.size.shortestSide < 600;
+              // Space kept free for the bottom bar.
+              final bottomReserve = media.padding.bottom + 88;
 
-              // Initialize default toolbar position
-              _toolbarPosition ??= Offset(
-                state.isLeftHanded ? 16 : (screenSize.width - 68),
-                topPadding + 16,
-              );
+              final onRight = _toolbarOnRight ?? !state.isLeftHanded;
+              // Use more columns when the screen is too short for one.
+              final avail = body.height - bottomReserve - 8;
+              final columns = WhiteboardToolbar.columnsFor(compact, avail);
+              _toolbarColumns = columns;
+              final tbHeight = WhiteboardToolbar.heightFor(
+                compact,
+                columns,
+              ).clamp(0.0, avail);
+              final tb = _toolbarSize(compact, columns);
+              final tbLeft =
+                  (onRight
+                          ? body.width - tb.width - _toolbarInset
+                          : _toolbarInset)
+                      .clamp(
+                        4.0,
+                        (body.width - tb.width - 4).clamp(4.0, double.infinity),
+                      )
+                      .toDouble();
+              final tbTop = _toolbarTop
+                  .clamp(
+                    4.0,
+                    (body.height - bottomReserve - 4 - tbHeight).clamp(
+                      4.0,
+                      double.infinity,
+                    ),
+                  )
+                  .toDouble();
+              final tbMaxHeight = (body.height - tbTop - bottomReserve - 4)
+                  .clamp(120.0, double.infinity);
 
-              return Stack(
-                children: [
-                  // Canvas fills 100% of workspace
-                  const Positioned.fill(child: WhiteboardCanvas()),
+              final anchorY = tbTop + _anchorOffset;
+              final panelRoom = onRight
+                  ? tbLeft - 16
+                  : body.width - (tbLeft + tb.width) - 16;
 
-                  // Shape Suggestion Floating Overlay
-                  const Positioned(
-                    top: 14,
-                    left: 0,
-                    right: 0,
-                    child: ShapeSuggestionOverlay(),
-                  ),
+              return Listener(
+                onPointerDown: _onAnyPointerDown,
+                child: Stack(
+                  key: _stackKey,
+                  children: [
+                    // Canvas fills 100% of workspace
+                    const Positioned.fill(child: WhiteboardCanvas()),
 
-                  // Handwritten Math Calculation Floating Overlay
-                  const Positioned(
-                    top: 14,
-                    left: 0,
-                    right: 0,
-                    child: MathSuggestionOverlay(),
-                  ),
-
-                  // Look-up offer after highlighting text on a PDF page
-                  const Positioned(
-                    top: 14,
-                    left: 12,
-                    right: 12,
-                    child: PdfLookupOverlay(),
-                  ),
-
-                  // Floating Draggable Toolbar
-                  if (_isToolbarVisible)
-                    Positioned(
-                      left: _toolbarPosition!.dx,
-                      top: _toolbarPosition!.dy,
-                      child: WhiteboardToolbar(
-                        key: _toolbarKey,
-                        toolKeys: _toolKeys,
-                        isPropertiesOpen: _isPropertiesOpen,
-                        onToggleProperties: _toggleProperties,
-                        onHideToolbar: () =>
-                            setState(() => _isToolbarVisible = false),
-                        onPanUpdate: _onToolbarDragUpdate,
-                      ),
+                    // Shape Suggestion Floating Overlay
+                    const Positioned(
+                      top: 14,
+                      left: 0,
+                      right: 0,
+                      child: ShapeSuggestionOverlay(),
                     ),
 
-                  // Minimized Floating Trigger Button to restore Toolbar when hidden
-                  if (!_isToolbarVisible)
-                    Positioned(
-                      top: _toolbarPosition!.dy,
-                      left: _toolbarPosition!.dx <= screenSize.width / 2
-                          ? 12
-                          : null,
-                      right: _toolbarPosition!.dx > screenSize.width / 2
-                          ? 12
-                          : null,
-                      child: Material(
-                        elevation: 8,
-                        borderRadius: BorderRadius.circular(24),
-                        color: isDark ? const Color(0xFF1F2937) : Colors.white,
-                        child: InkWell(
+                    // Handwritten Math Calculation Floating Overlay
+                    const Positioned(
+                      top: 14,
+                      left: 0,
+                      right: 0,
+                      child: MathSuggestionOverlay(),
+                    ),
+
+                    // Look-up offer after highlighting text on a PDF page
+                    const Positioned(
+                      top: 14,
+                      left: 12,
+                      right: 12,
+                      child: PdfLookupOverlay(),
+                    ),
+
+                    // Floating draggable toolbar
+                    if (_isToolbarVisible)
+                      Positioned(
+                        left: tbLeft,
+                        top: tbTop,
+                        child: WhiteboardToolbar(
+                          key: _toolbarKey,
+                          toolKeys: _toolKeys,
+                          compact: compact,
+                          columns: columns,
+                          maxHeight: tbMaxHeight.toDouble(),
+                          optionsOpenFor: _optionsFor,
+                          onOpenOptions: (t) =>
+                              _openOptions(_optionsFor == null ? t : null),
+                          onHideToolbar: () => setState(() {
+                            _isToolbarVisible = false;
+                            _optionsFor = null;
+                          }),
+                          onPanUpdate: (d) =>
+                              _onToolbarDragUpdate(d, body, compact),
+                        ),
+                      ),
+
+                    // Small button to bring the toolbar back
+                    if (!_isToolbarVisible)
+                      Positioned(
+                        top: tbTop,
+                        left: onRight ? null : 12,
+                        right: onRight ? 12 : null,
+                        child: Material(
+                          elevation: 8,
                           borderRadius: BorderRadius.circular(24),
-                          onTap: () => setState(() => _isToolbarVisible = true),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: isDark
-                                    ? Colors.grey.shade800
-                                    : Colors.grey.shade200,
+                          color: isDark
+                              ? const Color(0xFF1F2937)
+                              : Colors.white,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(24),
+                            onTap: () =>
+                                setState(() => _isToolbarVisible = true),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
                               ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.brush_rounded,
-                                  size: 18,
-                                  color: Theme.of(context).colorScheme.primary,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(24),
+                                border: Border.all(
+                                  color: isDark
+                                      ? Colors.grey.shade800
+                                      : Colors.grey.shade200,
                                 ),
-                                const SizedBox(width: 4),
-                                const Text(
-                                  'Tools',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.brush_rounded,
+                                    size: 18,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 4),
+                                  const Text(
+                                    'Tools',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
 
-                  // Floating Properties Panel (Positioned adjacent to Draggable Toolbar)
-                  if (_isPropertiesOpen && _isToolbarVisible)
-                    Positioned(
-                      top: _toolbarPosition!.dy.clamp(
-                        16.0,
-                        screenSize.height - 400,
+                    // Options for the selected tool, beside its button
+                    if (_optionsFor != null && _isToolbarVisible)
+                      Positioned.fill(
+                        child: CustomSingleChildLayout(
+                          delegate: _BesideToolbarLayout(
+                            anchorY: anchorY,
+                            toolbarLeft: tbLeft,
+                            toolbarRight: tbLeft + tb.width,
+                            onRight: onRight,
+                            bottomReserve: bottomReserve,
+                          ),
+                          child: ToolOptionsPanel(
+                            key: _panelKey,
+                            tool: _optionsFor!,
+                            maxWidth: panelRoom.clamp(200.0, 300.0).toDouble(),
+                            maxHeight: (body.height - bottomReserve - 12)
+                                .clamp(200.0, 640.0)
+                                .toDouble(),
+                            onClose: _closeOptions,
+                          ),
+                        ),
                       ),
-                      left: _toolbarPosition!.dx <= screenSize.width / 2
-                          ? (_toolbarPosition!.dx + 64)
-                          : null,
-                      right: _toolbarPosition!.dx > screenSize.width / 2
-                          ? (screenSize.width - _toolbarPosition!.dx + 8)
-                          : null,
-                      child: const ToolPropertiesPanel(),
-                    ),
 
-                  // Bottom Floating Unified Whiteboard Controls (Single slim bar)
-                  Positioned(
-                    bottom: MediaQuery.of(context).padding.bottom + 16,
-                    left: 16,
-                    right: 16,
-                    child: UnifiedBottomBar(key: _bottomBarKey),
-                  ),
-
-                  // AI Assistant side panel (non-modal: drawing continues while
-                  // the AI responds).
-                  if (_isAssistantOpen)
+                    // Bottom floating controls (single slim bar)
                     Positioned(
-                      top: 8,
-                      bottom: MediaQuery.of(context).padding.bottom + 76,
-                      right: 8,
-                      width: (screenSize.width - 16).clamp(280.0, 420.0),
-                      child: AiAssistantPanel(
-                        onClose: () {
-                          setState(() => _isAssistantOpen = false);
-                          _boardFocus.requestFocus();
-                        },
-                      ),
+                      bottom: media.padding.bottom + 16,
+                      left: compact ? 8 : 16,
+                      right: compact ? 8 : 16,
+                      child: UnifiedBottomBar(key: _bottomBarKey),
                     ),
-                ],
+
+                    // AI Assistant side panel (non-modal: drawing continues while
+                    // the AI responds). Full width on narrow phones.
+                    if (_isAssistantOpen)
+                      Positioned(
+                        top: 8,
+                        bottom: bottomReserve,
+                        right: 8,
+                        width: body.width < 600
+                            ? body.width - 16
+                            : (body.width * 0.4).clamp(320.0, 440.0),
+                        child: AiAssistantPanel(
+                          onClose: () {
+                            setState(() => _isAssistantOpen = false);
+                            _boardFocus.requestFocus();
+                          },
+                        ),
+                      ),
+                  ],
+                ),
               );
             },
           ),
@@ -828,4 +972,45 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
       ),
     );
   }
+}
+
+/// Places the tool options panel next to the toolbar, level with the tool's
+/// button, and keeps it fully on screen.
+class _BesideToolbarLayout extends SingleChildLayoutDelegate {
+  final double anchorY;
+  final double toolbarLeft;
+  final double toolbarRight;
+  final bool onRight;
+  final double bottomReserve;
+
+  _BesideToolbarLayout({
+    required this.anchorY,
+    required this.toolbarLeft,
+    required this.toolbarRight,
+    required this.onRight,
+    required this.bottomReserve,
+  });
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(constraints.biggest);
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    final x = onRight ? toolbarLeft - 8 - child.width : toolbarRight + 8;
+    final maxY = size.height - bottomReserve - child.height;
+    final y = (anchorY - 8).clamp(8.0, maxY < 8 ? 8.0 : maxY);
+    return Offset(
+      x.clamp(4.0, (size.width - child.width - 4).clamp(4.0, double.infinity)),
+      y,
+    );
+  }
+
+  @override
+  bool shouldRelayout(_BesideToolbarLayout old) =>
+      old.anchorY != anchorY ||
+      old.toolbarLeft != toolbarLeft ||
+      old.toolbarRight != toolbarRight ||
+      old.onRight != onRight ||
+      old.bottomReserve != bottomReserve;
 }

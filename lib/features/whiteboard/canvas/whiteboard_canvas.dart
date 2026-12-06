@@ -374,6 +374,7 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
           width: s.selectedStrokeWidth,
           shapeType: s.selectedShapeType,
           filled: s.isShapeFilled,
+          eraser: s.eraserRadius,
         ),
       ),
     );
@@ -455,6 +456,7 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
           width: view.width,
           shapeType: view.shapeType,
           filled: view.filled,
+          eraserRadius: view.eraser,
         );
       },
     );
@@ -471,6 +473,7 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     required double width,
     required ShapeType shapeType,
     required bool filled,
+    required double eraserRadius,
   }) {
     return Stack(
       children: [
@@ -598,6 +601,7 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
                                 width: width,
                                 shapeType: shapeType,
                                 filled: filled,
+                                eraserRadius: eraserRadius,
                               ),
                             ),
                           ),
@@ -829,7 +833,7 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
       _gesture.changed();
     } else if (tool.isEraser) {
       notifier.beginEraseGesture();
-      notifier.eraseAlong(point, point);
+      notifier.eraseAlong(point, point, radius: ref.read(whiteboardControllerProvider).eraserRadius);
       _lastErasePoint = point;
       _gesture.eraser = point;
       _gesture.changed();
@@ -883,7 +887,8 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
       _gesture.changed();
     } else if (tool.isEraser) {
       final from = _lastErasePoint ?? point;
-      ref.read(whiteboardControllerProvider.notifier).eraseAlong(from, point);
+      ref.read(whiteboardControllerProvider.notifier).eraseAlong(from, point,
+          radius: ref.read(whiteboardControllerProvider).eraserRadius);
       _lastErasePoint = point;
       _gesture.eraser = point;
       _gesture.changed();
@@ -1265,6 +1270,7 @@ class _LiveGesturePainter extends CustomPainter {
   final double width;
   final ShapeType shapeType;
   final bool filled;
+  final double eraserRadius;
 
   _LiveGesturePainter({
     required this.gesture,
@@ -1273,6 +1279,7 @@ class _LiveGesturePainter extends CustomPainter {
     required this.width,
     required this.shapeType,
     required this.filled,
+    required this.eraserRadius,
   }) : super(repaint: gesture);
 
   @override
@@ -1290,7 +1297,7 @@ class _LiveGesturePainter extends CustomPainter {
       shapeEnd: gesture.shapeEnd,
       isShapeFilled: filled,
       eraserPosition: gesture.eraser,
-      eraserRadius: WhiteboardNotifier.eraserRadius,
+      eraserRadius: eraserRadius,
       laserPosition: gesture.laser,
     ).paint(canvas, size);
   }
@@ -1302,6 +1309,7 @@ class _LiveGesturePainter extends CustomPainter {
       old.width != width ||
       old.shapeType != shapeType ||
       old.filled != filled ||
+      old.eraserRadius != eraserRadius ||
       !identical(old.gesture, gesture);
 }
 
