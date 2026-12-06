@@ -1,4 +1,5 @@
 import 'background_style.dart';
+import 'image_model.dart';
 import 'pdf_page_attachment.dart';
 import 'plot_model.dart';
 import 'shape_model.dart';
@@ -14,6 +15,9 @@ class PageModel {
   final List<TextObject> texts;
   final List<PlotObject> plots;
 
+  /// Pictures, drawn under shapes and ink.
+  final List<ImageObject> images;
+
   /// Imported PDF page shown under the ink (null for ordinary pages).
   final PdfPageAttachment? pdf;
 
@@ -25,13 +29,22 @@ class PageModel {
     this.shapes = const [],
     this.texts = const [],
     this.plots = const [],
+    this.images = const [],
     this.pdf,
   });
 
   bool get isEmpty =>
-      strokes.isEmpty && shapes.isEmpty && texts.isEmpty && plots.isEmpty;
+      strokes.isEmpty &&
+      shapes.isEmpty &&
+      texts.isEmpty &&
+      plots.isEmpty &&
+      images.isEmpty;
   int get totalElements =>
-      strokes.length + shapes.length + texts.length + plots.length;
+      strokes.length +
+      shapes.length +
+      texts.length +
+      plots.length +
+      images.length;
 
   PageModel copyWith({
     String? id,
@@ -41,6 +54,7 @@ class PageModel {
     List<ShapeObject>? shapes,
     List<TextObject>? texts,
     List<PlotObject>? plots,
+    List<ImageObject>? images,
     PdfPageAttachment? pdf,
   }) {
     return PageModel(
@@ -51,6 +65,7 @@ class PageModel {
       shapes: shapes ?? this.shapes,
       texts: texts ?? this.texts,
       plots: plots ?? this.plots,
+      images: images ?? this.images,
       pdf: pdf ?? this.pdf,
     );
   }
@@ -63,6 +78,7 @@ class PageModel {
     'shapes': shapes.map((s) => s.toJson()).toList(),
     'texts': texts.map((t) => t.toJson()).toList(),
     'plots': plots.map((p) => p.toJson()).toList(),
+    if (images.isNotEmpty) 'images': images.map((i) => i.toJson()).toList(),
     if (pdf != null) 'pdf': pdf!.toJson(),
   };
 
@@ -93,6 +109,11 @@ class PageModel {
       pdf: json['pdf'] is Map<String, dynamic>
           ? PdfPageAttachment.fromJson(json['pdf'] as Map<String, dynamic>)
           : null,
+      images:
+          (json['images'] as List<dynamic>?)
+              ?.map((i) => ImageObject.fromJson(i as Map<String, dynamic>))
+              .toList() ??
+          [],
       plots:
           (json['plots'] as List<dynamic>?)
               ?.map((p) => PlotObject.fromJson(p as Map<String, dynamic>))

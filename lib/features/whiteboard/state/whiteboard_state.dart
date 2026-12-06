@@ -17,6 +17,13 @@ class WhiteboardState {
 
   /// Eraser radius in canvas units.
   final double eraserRadius;
+
+  /// Select tool draws a free-hand lasso (true) or a rectangle (false).
+  final bool lassoSelect;
+
+  /// Geometry instruments shown on the board.
+  final bool showRuler;
+  final bool showProtractor;
   final Set<String> selectedObjectIds;
   final bool canUndo;
   final bool canRedo;
@@ -52,6 +59,9 @@ class WhiteboardState {
     this.isShapeFilled = false,
     this.selectedFontSize = 22.0,
     this.eraserRadius = 18.0,
+    this.lassoSelect = true,
+    this.showRuler = false,
+    this.showProtractor = false,
     this.selectedObjectIds = const {},
     this.canUndo = false,
     this.canRedo = false,
@@ -87,6 +97,9 @@ class WhiteboardState {
     bool? isShapeFilled,
     double? selectedFontSize,
     double? eraserRadius,
+    bool? lassoSelect,
+    bool? showRuler,
+    bool? showProtractor,
     Set<String>? selectedObjectIds,
     bool? canUndo,
     bool? canRedo,
@@ -115,6 +128,9 @@ class WhiteboardState {
       isShapeFilled: isShapeFilled ?? this.isShapeFilled,
       selectedFontSize: selectedFontSize ?? this.selectedFontSize,
       eraserRadius: eraserRadius ?? this.eraserRadius,
+      lassoSelect: lassoSelect ?? this.lassoSelect,
+      showRuler: showRuler ?? this.showRuler,
+      showProtractor: showProtractor ?? this.showProtractor,
       selectedObjectIds: selectedObjectIds ?? this.selectedObjectIds,
       canUndo: canUndo ?? this.canUndo,
       canRedo: canRedo ?? this.canRedo,

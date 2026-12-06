@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'geometry.dart';
 import 'stroke_point.dart';
 import 'tool_type.dart';
 
@@ -150,6 +151,26 @@ class Stroke {
       width: width,
       opacity: opacity,
       toolType: toolType,
+    );
+  }
+
+  /// Rotated/scaled/moved copy; line width scales with the drawing.
+  Stroke transformed(SimilarityTransform t) {
+    if (t.isIdentity) return this;
+    return copyWith(
+      points: [
+        for (final p in points)
+          () {
+            final o = t.apply(Offset(p.x, p.y));
+            return StrokePoint(
+              x: o.dx,
+              y: o.dy,
+              pressure: p.pressure,
+              timestamp: p.timestamp,
+            );
+          }(),
+      ],
+      width: width * t.scale,
     );
   }
 

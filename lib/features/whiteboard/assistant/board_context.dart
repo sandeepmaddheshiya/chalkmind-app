@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../models/image_model.dart';
 import '../models/page_model.dart';
 import '../models/plot_model.dart';
 import '../models/shape_model.dart';
@@ -13,6 +14,7 @@ import '../models/text_model.dart';
 import '../pdf/pdf_text_index.dart';
 import '../recognition/math_function_parser.dart';
 import '../rendering/board_painter.dart';
+import '../rendering/image_painting.dart';
 import '../rendering/plot_painter.dart';
 
 /// What the AI should look at: the selection if there is one, otherwise the
@@ -49,6 +51,7 @@ class BoardContext {
     final shapes = page.shapes.where((e) => keep(e.id)).toList();
     final texts = page.texts.where((e) => keep(e.id)).toList();
     final plots = page.plots.where((e) => keep(e.id)).toList();
+    final images = page.images.where((e) => keep(e.id)).toList();
     // Imported PDF page: its text is the main content (whole-page requests).
     String pdfText = '';
     if (page.pdf != null && !sel) {
@@ -62,6 +65,7 @@ class BoardContext {
         shapes.length +
         texts.length +
         plots.length +
+        images.length +
         (page.pdf != null && !sel ? 1 : 0);
 
     var description = describe(
@@ -73,6 +77,12 @@ class BoardContext {
       totalPages: totalPages,
       isSelection: sel,
     );
+    if (images.isNotEmpty) {
+      description =
+          '$description\n'
+          'The board has ${images.length} picture(s) (photos or diagrams); '
+          'they are included in the image.';
+    }
     if (page.pdf != null && !sel) {
       final p = page.pdf!;
       description =
@@ -85,13 +95,17 @@ class BoardContext {
     // Typed text and graph equations are fully captured as text; only send an
     // image when there is visual content (ink, shapes, graphs) to look at.
     final needsImage =
-        strokes.isNotEmpty || shapes.isNotEmpty || plots.isNotEmpty;
+        strokes.isNotEmpty ||
+        shapes.isNotEmpty ||
+        plots.isNotEmpty ||
+        images.isNotEmpty;
     final image = needsImage
         ? await renderRegionPng(
             strokes: strokes,
             shapes: shapes,
             texts: texts,
             plots: plots,
+            images: images,
           )
         : null;
 
@@ -170,6 +184,7 @@ class BoardContext {
     required List<ShapeObject> shapes,
     required List<TextObject> texts,
     required List<PlotObject> plots,
+    List<ImageObject> images = const [],
     double padding = 24,
   }) async {
     Rect? bounds;
@@ -186,6 +201,9 @@ class BoardContext {
     }
     for (final p in plots) {
       add(p.rect);
+    }
+    for (final i in images) {
+      add(i.bounds);
     }
     if (bounds == null || bounds!.width < 4 || bounds!.height < 4) return null;
 
@@ -205,6 +223,9 @@ class BoardContext {
     );
     canvas.scale(scale);
     canvas.translate(-region.left, -region.top);
+    final pictures = await ImagePainting.load(images);
+    ImagePainting.paint(canvas, images, pictures);
+    ImagePainting.dispose(pictures);
     BoardPainter.paintElements(
       canvas,
       strokes: strokes,

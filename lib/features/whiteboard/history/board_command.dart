@@ -1,6 +1,7 @@
 import 'dart:ui' show Offset;
 
 import '../models/background_style.dart';
+import '../models/image_model.dart';
 import '../models/page_model.dart';
 import '../models/plot_model.dart';
 import '../models/shape_model.dart';
@@ -142,12 +143,14 @@ class ReplaceElementsCommand extends BoardCommand {
   final List<ShapeObject> removedShapes;
   final List<TextObject> removedTexts;
   final List<PlotObject> removedPlots;
+  final List<ImageObject> removedImages;
   final List<Stroke> addedStrokes;
   final List<ShapeObject> addedShapes;
   final List<TextObject> addedTexts;
   final List<PlotObject> addedPlots;
+  final List<ImageObject> addedImages;
 
-  List<int>? _strokeIdx, _shapeIdx, _textIdx, _plotIdx;
+  List<int>? _strokeIdx, _shapeIdx, _textIdx, _plotIdx, _imageIdx;
 
   ReplaceElementsCommand({
     String description = 'Edit Elements',
@@ -155,10 +158,12 @@ class ReplaceElementsCommand extends BoardCommand {
     this.removedShapes = const [],
     this.removedTexts = const [],
     this.removedPlots = const [],
+    this.removedImages = const [],
     this.addedStrokes = const [],
     this.addedShapes = const [],
     this.addedTexts = const [],
     this.addedPlots = const [],
+    this.addedImages = const [],
   }) : _desc = description;
 
   @override
@@ -169,10 +174,12 @@ class ReplaceElementsCommand extends BoardCommand {
       removedShapes.isEmpty &&
       removedTexts.isEmpty &&
       removedPlots.isEmpty &&
+      removedImages.isEmpty &&
       addedStrokes.isEmpty &&
       addedShapes.isEmpty &&
       addedTexts.isEmpty &&
-      addedPlots.isEmpty;
+      addedPlots.isEmpty &&
+      addedImages.isEmpty;
 
   /// Records the z-order of removed elements as they appear in [before].
   /// Use when the edit was already applied live (e.g. during an eraser drag)
@@ -197,6 +204,11 @@ class ReplaceElementsCommand extends BoardCommand {
     _plotIdx = _indicesOf(
       before.plots,
       removedPlots.map((e) => e.id).toSet(),
+      (e) => e.id,
+    );
+    _imageIdx = _indicesOf(
+      before.images,
+      removedImages.map((e) => e.id).toSet(),
       (e) => e.id,
     );
   }
@@ -275,6 +287,7 @@ class ReplaceElementsCommand extends BoardCommand {
       shapes: _remove(page.shapes, removedShapes, addedShapes, (e) => e.id),
       texts: _remove(page.texts, removedTexts, addedTexts, (e) => e.id),
       plots: _remove(page.plots, removedPlots, addedPlots, (e) => e.id),
+      images: _remove(page.images, removedImages, addedImages, (e) => e.id),
     );
   }
 
@@ -298,12 +311,14 @@ class ReplaceElementsCommand extends BoardCommand {
     _sortedShapes = sortBy(removedShapes, page.shapes, (e) => e.id);
     _sortedTexts = sortBy(removedTexts, page.texts, (e) => e.id);
     _sortedPlots = sortBy(removedPlots, page.plots, (e) => e.id);
+    _sortedImages = sortBy(removedImages, page.images, (e) => e.id);
   }
 
   List<Stroke>? _sortedStrokes;
   List<ShapeObject>? _sortedShapes;
   List<TextObject>? _sortedTexts;
   List<PlotObject>? _sortedPlots;
+  List<ImageObject>? _sortedImages;
 
   @override
   PageModel undo(PageModel page) {
@@ -336,6 +351,13 @@ class ReplaceElementsCommand extends BoardCommand {
         _plotIdx,
         (e) => e.id,
       ),
+      images: _restore(
+        page.images,
+        _sortedImages ?? removedImages,
+        addedImages,
+        _imageIdx,
+        (e) => e.id,
+      ),
     );
   }
 }
@@ -346,12 +368,14 @@ class DeleteElementsCommand extends ReplaceElementsCommand {
     List<ShapeObject> shapes = const [],
     List<TextObject> texts = const [],
     List<PlotObject> plots = const [],
+    List<ImageObject> images = const [],
   }) : super(
          description: 'Delete Elements',
          removedStrokes: strokes,
          removedShapes: shapes,
          removedTexts: texts,
          removedPlots: plots,
+         removedImages: images,
        );
 
   List<Stroke> get strokes => removedStrokes;
@@ -367,11 +391,13 @@ class AddElementsCommand extends ReplaceElementsCommand {
     List<ShapeObject> shapes = const [],
     List<TextObject> texts = const [],
     List<PlotObject> plots = const [],
+    List<ImageObject> images = const [],
   }) : super(
          addedStrokes: strokes,
          addedShapes: shapes,
          addedTexts: texts,
          addedPlots: plots,
+         addedImages: images,
        );
 }
 
@@ -398,6 +424,9 @@ class MoveElementsCommand extends BoardCommand {
       for (final p in page.plots)
         ids.contains(p.id) ? p.copyWith(rect: p.rect.shift(d)) : p,
     ],
+    images: [
+      for (final i in page.images) ids.contains(i.id) ? i.translate(d) : i,
+    ],
   );
 
   @override
@@ -412,12 +441,14 @@ class ClearPageCommand extends BoardCommand {
   final List<ShapeObject> previousShapes;
   final List<TextObject> previousTexts;
   final List<PlotObject> previousPlots;
+  final List<ImageObject> previousImages;
 
   ClearPageCommand({
     required this.previousStrokes,
     required this.previousShapes,
     required this.previousTexts,
     this.previousPlots = const [],
+    this.previousImages = const [],
   });
 
   @override
@@ -425,7 +456,13 @@ class ClearPageCommand extends BoardCommand {
 
   @override
   PageModel apply(PageModel page) {
-    return page.copyWith(strokes: [], shapes: [], texts: [], plots: []);
+    return page.copyWith(
+      strokes: [],
+      shapes: [],
+      texts: [],
+      plots: [],
+      images: [],
+    );
   }
 
   @override
@@ -435,8 +472,40 @@ class ClearPageCommand extends BoardCommand {
       shapes: previousShapes,
       texts: previousTexts,
       plots: previousPlots,
+      images: previousImages,
     );
   }
+}
+
+/// Replaces elements in place (same ids, same z-order): resize, rotate,
+/// recolour. [before] and [after] map element id to the element.
+class UpdateElementsCommand extends BoardCommand {
+  final String _desc;
+  final Map<String, Object> before;
+  final Map<String, Object> after;
+
+  UpdateElementsCommand({
+    required this.before,
+    required this.after,
+    String description = 'Edit Elements',
+  }) : _desc = description;
+
+  @override
+  String get description => _desc;
+
+  static PageModel _swap(PageModel p, Map<String, Object> m) => p.copyWith(
+    strokes: [for (final e in p.strokes) (m[e.id] as Stroke?) ?? e],
+    shapes: [for (final e in p.shapes) (m[e.id] as ShapeObject?) ?? e],
+    texts: [for (final e in p.texts) (m[e.id] as TextObject?) ?? e],
+    plots: [for (final e in p.plots) (m[e.id] as PlotObject?) ?? e],
+    images: [for (final e in p.images) (m[e.id] as ImageObject?) ?? e],
+  );
+
+  @override
+  PageModel apply(PageModel page) => _swap(page, after);
+
+  @override
+  PageModel undo(PageModel page) => _swap(page, before);
 }
 
 class ChangeBackgroundCommand extends BoardCommand {

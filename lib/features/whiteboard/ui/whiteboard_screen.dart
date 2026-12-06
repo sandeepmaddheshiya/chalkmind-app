@@ -10,6 +10,7 @@ import 'canvas_zoom_controls.dart';
 import '../state/whiteboard_notifier.dart';
 import 'ai_recognition_settings_dialog.dart';
 import 'export_dialog.dart';
+import 'insert_picture.dart';
 import 'math_suggestion_overlay.dart';
 import 'pdf_lookup_overlay.dart';
 import '../pdf/pdf_import_flow.dart';
@@ -52,7 +53,6 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
   }
 
   List<CoachStep> _tourSteps() {
-    final compact = MediaQuery.sizeOf(context).width < 760;
     return [
       const CoachStep(
         icon: Icons.waving_hand_rounded,
@@ -119,10 +119,8 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         target: _moreKey,
         icon: Icons.more_horiz_rounded,
         title: 'More actions',
-        body: compact
-            ? 'Import PDF pages, export or share, smart recognition settings, and replay this tour.'
-            : 'Import PDF pages, export or share, smart recognition settings, page background and canvas mode.',
-      ),
+        body:
+            'Insert a photo, show a ruler or protractor, go full screen in classroom mode, import PDF pages, export and share.'),
       CoachStep(
         target: _bottomBarKey,
         icon: Icons.layers_outlined,
@@ -163,6 +161,26 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
   bool _isLeaving = false;
   bool _isToolbarVisible = true;
 
+  /// Classroom mode: full screen, no app bar or bottom bar.
+  bool _presenting = false;
+  Size? _bodySize;
+
+  void _setPresenting(bool on) {
+    setState(() {
+      _presenting = on;
+      _optionsFor = null;
+      if (on) _isAssistantOpen = false;
+    });
+    if (on) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.manual,
+        overlays: SystemUiOverlay.values,
+      );
+    }
+  }
+
   /// Tool whose options panel is open (null = closed).
   ToolType? _optionsFor;
 
@@ -174,6 +192,12 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
 
   @override
   void dispose() {
+    if (_presenting) {
+      SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.manual,
+        overlays: SystemUiOverlay.values,
+      );
+    }
     _boardFocus.dispose();
     super.dispose();
   }
@@ -324,6 +348,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
+      if (_presenting) _setPresenting(false);
       notifier.clearSelection();
       notifier.dismissShapeSuggestion();
       notifier.dismissHandwrittenMath();
@@ -361,28 +386,67 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
     return KeyEventResult.ignored;
   }
 
-  List<({Widget icon, String label, VoidCallback onTap})> _secondaryActions(
+  List<({Widget icon, String label, VoidCallback onTap, bool pinned})>
+  _secondaryActions(
     BuildContext context, {
     required bool autoOn,
     required bool infinite,
+    required bool ruler,
+    required bool protractor,
   }) {
     final primary = Theme.of(context).colorScheme.primary;
+    final n = ref.read(whiteboardControllerProvider.notifier);
+    Icon onOff(IconData i, bool on) => Icon(i, color: on ? primary : null);
     return [
       if (MediaQuery.sizeOf(context).width < 480)
         (
           icon: const Icon(Icons.cloud_done_outlined),
           label: 'Save board',
           onTap: () => _save(showSuccess: true),
+          pinned: false,
         ),
+      (
+        icon: const Icon(Icons.add_photo_alternate_outlined),
+        label: 'Insert picture',
+        onTap: () {
+          _closeOptions();
+          insertPicture(
+            context,
+            ref,
+            viewport: _bodySize ?? MediaQuery.sizeOf(context),
+          );
+        },
+        pinned: true,
+      ),
+      (
+        icon: onOff(Icons.straighten_rounded, ruler),
+        label: ruler ? 'Hide ruler' : 'Ruler',
+        onTap: n.toggleRuler,
+        pinned: true,
+      ),
+      (
+        icon: onOff(Icons.architecture_rounded, protractor),
+        label: protractor ? 'Hide protractor' : 'Protractor',
+        onTap: n.toggleProtractor,
+        pinned: true,
+      ),
+      (
+        icon: const Icon(Icons.co_present_outlined),
+        label: 'Classroom mode (full screen)',
+        onTap: () => _setPresenting(true),
+        pinned: true,
+      ),
       (
         icon: const Icon(Icons.school_outlined),
         label: 'Show tutorial',
         onTap: _startTour,
+        pinned: false,
       ),
       (
         icon: const Icon(Icons.picture_as_pdf_outlined),
         label: 'Import PDF pages',
         onTap: _importPdfPages,
+        pinned: false,
       ),
       (
         icon: const Icon(Icons.share_rounded),
@@ -391,6 +455,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
           context: context,
           builder: (_) => const ExportDialog(),
         ),
+        pinned: false,
       ),
       (
         icon: Icon(
@@ -399,6 +464,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         ),
         label: 'Smart Recognition & AI Settings',
         onTap: () => AiRecognitionSettingsDialog.show(context),
+        pinned: false,
       ),
       (
         icon: Icon(
@@ -421,6 +487,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
             ),
           );
         },
+        pinned: false,
       ),
       (
         icon: Icon(
@@ -431,6 +498,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
         ),
         label: _isToolbarVisible ? 'Hide Toolbar' : 'Show Toolbar',
         onTap: () => setState(() => _isToolbarVisible = !_isToolbarVisible),
+        pinned: false,
       ),
       (
         icon: const Icon(Icons.wallpaper_rounded),
@@ -439,6 +507,7 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
           _closeOptions();
           showPageSettingsSheet(context);
         },
+        pinned: false,
       ),
     ];
   }
@@ -581,6 +650,10 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
           isAutoShapeEnabled: s.isAutoShapeEnabled,
           isInfiniteCanvas: s.isInfiniteCanvas,
           isLeftHanded: s.isLeftHanded,
+          showRuler: s.showRuler,
+          showProtractor: s.showProtractor,
+          page: s.project.currentPageIndex,
+          pages: s.project.pages.length,
         ),
       ),
     );
@@ -612,163 +685,175 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leave();
+        if (didPop) return;
+        // Back closes an open panel or leaves classroom mode first.
+        if (_presenting) {
+          _setPresenting(false);
+        } else if (_optionsFor != null) {
+          _closeOptions();
+        } else {
+          _leave();
+        }
       },
       child: Focus(
         focusNode: _boardFocus,
         autofocus: true,
         onKeyEvent: _onKey,
         child: Scaffold(
-          appBar: AppBar(
-            titleSpacing: narrow ? 0 : null,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back_rounded),
-              tooltip: 'Back to Home',
-              onPressed: _leave,
-            ),
-            title: GestureDetector(
-              onTap: () => _editTitle(context, state.project.title),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      state.project.title,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+          appBar: _presenting
+              ? null
+              : AppBar(
+                  titleSpacing: narrow ? 0 : null,
+                  leading: IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    tooltip: 'Back to Home',
+                    onPressed: _leave,
                   ),
-                  if (!narrow) ...[
-                    const SizedBox(width: 6),
-                    const Icon(
-                      Icons.edit_outlined,
-                      size: 16,
-                      color: Colors.grey,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              // Undo / Redo (grouped so the tutorial can point at both)
-              Row(
-                key: _undoRedoKey,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.undo_rounded),
-                    tooltip: 'Undo (Ctrl+Z)',
-                    onPressed: state.canUndo
-                        ? () => ref
-                              .read(whiteboardControllerProvider.notifier)
-                              .undo()
-                        : null,
-                  ),
-
-                  // Redo Button
-                  IconButton(
-                    icon: const Icon(Icons.redo_rounded),
-                    tooltip: 'Redo (Ctrl+Shift+Z)',
-                    onPressed: state.canRedo
-                        ? () => ref
-                              .read(whiteboardControllerProvider.notifier)
-                              .redo()
-                        : null,
-                  ),
-                ],
-              ),
-
-              const SizedBox(width: 4),
-
-              // Save Button (in the menu on narrow phones)
-              if (!narrow)
-                IconButton(
-                  icon: state.isSaving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.cloud_done_outlined),
-                  tooltip: 'Save Board (Ctrl+S)',
-                  onPressed: () => _save(showSuccess: true),
-                ),
-
-              // AI Assistant (board-aware tutor, generator, diagram maker)
-              IconButton(
-                key: _aiKey,
-                icon: Icon(
-                  Icons.psychology_alt_rounded,
-                  color: _isAssistantOpen
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
-                ),
-                tooltip: 'AI Assistant (Ctrl+K)',
-                onPressed: () =>
-                    setState(() => _isAssistantOpen = !_isAssistantOpen),
-              ),
-
-              // Secondary actions: inline on wide screens, overflow menu on
-              // phones (they overflowed the app bar below ~760px).
-              if (MediaQuery.sizeOf(context).width >= 760)
-                Row(
-                  key: _moreKey,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final a in _secondaryActions(
-                      context,
-                      autoOn:
-                          state.isAutoMathEnabled || state.isAutoShapeEnabled,
-                      infinite: state.isInfiniteCanvas,
-                    ))
-                      IconButton(
-                        icon: a.icon,
-                        tooltip: a.label,
-                        onPressed: a.onTap,
-                      ),
-                  ],
-                )
-              else
-                PopupMenuButton<int>(
-                  key: _moreKey,
-                  tooltip: 'More actions',
-                  icon: const Icon(Icons.more_vert_rounded),
-                  itemBuilder: (menuContext) {
-                    final items = _secondaryActions(
-                      context,
-                      autoOn:
-                          state.isAutoMathEnabled || state.isAutoShapeEnabled,
-                      infinite: state.isInfiniteCanvas,
-                    );
-                    return [
-                      for (final a in items)
-                        PopupMenuItem<int>(
-                          onTap: a.onTap,
-                          child: ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: a.icon,
-                            title: Text(a.label),
+                  title: GestureDetector(
+                    onTap: () => _editTitle(context, state.project.title),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            state.project.title,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                    ];
-                  },
-                ),
+                        if (!narrow) ...[
+                          const SizedBox(width: 6),
+                          const Icon(
+                            Icons.edit_outlined,
+                            size: 16,
+                            color: Colors.grey,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    // Undo / Redo (grouped so the tutorial can point at both)
+                    Row(
+                      key: _undoRedoKey,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.undo_rounded),
+                          tooltip: 'Undo (Ctrl+Z)',
+                          onPressed: state.canUndo
+                              ? () => ref
+                                    .read(whiteboardControllerProvider.notifier)
+                                    .undo()
+                              : null,
+                        ),
 
-              const SizedBox(width: 8),
-            ],
-          ),
+                        // Redo Button
+                        IconButton(
+                          icon: const Icon(Icons.redo_rounded),
+                          tooltip: 'Redo (Ctrl+Shift+Z)',
+                          onPressed: state.canRedo
+                              ? () => ref
+                                    .read(whiteboardControllerProvider.notifier)
+                                    .redo()
+                              : null,
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(width: 4),
+
+                    // Save Button (in the menu on narrow phones)
+                    if (!narrow)
+                      IconButton(
+                        icon: state.isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.cloud_done_outlined),
+                        tooltip: 'Save Board (Ctrl+S)',
+                        onPressed: () => _save(showSuccess: true),
+                      ),
+
+                    // AI Assistant (board-aware tutor, generator, diagram maker)
+                    IconButton(
+                      key: _aiKey,
+                      icon: Icon(
+                        Icons.psychology_alt_rounded,
+                        color: _isAssistantOpen
+                            ? Theme.of(context).colorScheme.primary
+                            : null,
+                      ),
+                      tooltip: 'AI Assistant (Ctrl+K)',
+                      onPressed: () =>
+                          setState(() => _isAssistantOpen = !_isAssistantOpen),
+                    ),
+
+                    // Most-used extras as icons on wide screens; the rest (and
+                    // everything on phones) in the overflow menu.
+                    ...() {
+                      final all = _secondaryActions(
+                        context,
+                        autoOn:
+                            state.isAutoMathEnabled || state.isAutoShapeEnabled,
+                        infinite: state.isInfiniteCanvas,
+                        ruler: state.showRuler,
+                        protractor: state.showProtractor,
+                      );
+                      final wide = MediaQuery.sizeOf(context).width >= 760;
+                      final inline = wide
+                          ? all.where((a) => a.pinned).toList()
+                          : [];
+                      final menu = wide
+                          ? all.where((a) => !a.pinned).toList()
+                          : all;
+                      return <Widget>[
+                        for (final a in inline)
+                          IconButton(
+                            icon: a.icon,
+                            tooltip: a.label,
+                            onPressed: a.onTap,
+                          ),
+                        PopupMenuButton<int>(
+                          key: _moreKey,
+                          tooltip: 'More actions',
+                          icon: const Icon(Icons.more_vert_rounded),
+                          itemBuilder: (menuContext) => [
+                            for (final a in menu)
+                              PopupMenuItem<int>(
+                                onTap: a.onTap,
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: a.icon,
+                                  title: Text(a.label),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ];
+                    }(),
+
+                    const SizedBox(width: 8),
+                  ],
+                ),
           body: LayoutBuilder(
             builder: (context, constraints) {
               final body = constraints.biggest;
+              _bodySize = body;
               final media = MediaQuery.of(context);
               final isDark = Theme.of(context).brightness == Brightness.dark;
               final compact = media.size.shortestSide < 600;
               // Space kept free for the bottom bar.
-              final bottomReserve = media.padding.bottom + 88;
+              final bottomReserve =
+                  media.padding.bottom + (_presenting ? 72 : 88);
 
               final onRight = _toolbarOnRight ?? !state.isLeftHanded;
               // Use more columns when the screen is too short for one.
@@ -939,12 +1024,24 @@ class _WhiteboardScreenState extends ConsumerState<WhiteboardScreen> {
                       ),
 
                     // Bottom floating controls (single slim bar)
-                    Positioned(
-                      bottom: media.padding.bottom + 16,
-                      left: compact ? 8 : 16,
-                      right: compact ? 8 : 16,
-                      child: UnifiedBottomBar(key: _bottomBarKey),
-                    ),
+                    if (_presenting)
+                      Positioned(
+                        bottom: media.padding.bottom + 14,
+                        left: onRight ? 14 : null,
+                        right: onRight ? null : 14,
+                        child: _ClassroomControls(
+                          page: state.page,
+                          pages: state.pages,
+                          onExit: () => _setPresenting(false),
+                        ),
+                      )
+                    else
+                      Positioned(
+                        bottom: media.padding.bottom + 16,
+                        left: compact ? 8 : 16,
+                        right: compact ? 8 : 16,
+                        child: UnifiedBottomBar(key: _bottomBarKey),
+                      ),
 
                     // AI Assistant side panel (non-modal: drawing continues while
                     // the AI responds). Full width on narrow phones.
@@ -1013,4 +1110,59 @@ class _BesideToolbarLayout extends SingleChildLayoutDelegate {
       old.toolbarRight != toolbarRight ||
       old.onRight != onRight ||
       old.bottomReserve != bottomReserve;
+}
+
+/// Small floating controls shown in classroom mode: exit and page turning.
+class _ClassroomControls extends ConsumerWidget {
+  final int page;
+  final int pages;
+  final VoidCallback onExit;
+  const _ClassroomControls({
+    required this.page,
+    required this.pages,
+    required this.onExit,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final n = ref.read(whiteboardControllerProvider.notifier);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      elevation: 8,
+      color: isDark ? const Color(0xE61F2937) : const Color(0xF2FFFFFF),
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.close_rounded),
+              tooltip: 'Exit classroom mode',
+              onPressed: onExit,
+            ),
+            IconButton(
+              icon: const Icon(Icons.chevron_left_rounded),
+              tooltip: 'Previous page',
+              onPressed: page > 0 ? n.previousPage : null,
+            ),
+            Text(
+              '${page + 1} / $pages',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            IconButton(
+              icon: const Icon(Icons.chevron_right_rounded),
+              tooltip: 'Next page',
+              onPressed: page < pages - 1 ? n.nextPage : null,
+            ),
+            IconButton(
+              icon: const Icon(Icons.add_rounded),
+              tooltip: 'New page',
+              onPressed: n.addNewPage,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'geometry.dart';
+
 class PlotObject {
   final String id;
   final String equation;
@@ -28,6 +30,19 @@ class PlotObject {
   });
 
   Color get curveColor => Color(colorValue);
+
+  /// Graph cards move and scale with a selection but never rotate.
+  PlotObject transformed(SimilarityTransform t) {
+    final c = t.apply(rect.center);
+    final s = t.scale;
+    return copyWith(
+      rect: Rect.fromCenter(
+        center: c,
+        width: rect.width * s,
+        height: rect.height * s,
+      ),
+    );
+  }
 
   PlotObject copyWith({
     String? id,

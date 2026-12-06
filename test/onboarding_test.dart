@@ -152,7 +152,9 @@ void main() {
       await waitForTour(tester);
       expect(find.text('Quick tour'), findsNothing);
 
-      await tester.tap(find.byTooltip('Show tutorial'));
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show tutorial'));
       await tester.pumpAndSettle();
       expect(find.text('Quick tour'), findsOneWidget);
       await tester.tap(find.text('Skip'));

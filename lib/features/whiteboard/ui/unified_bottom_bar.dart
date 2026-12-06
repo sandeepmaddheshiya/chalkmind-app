@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/tool_type.dart';
@@ -134,6 +136,61 @@ class UnifiedBottomBar extends ConsumerWidget {
                           .read(whiteboardControllerProvider.notifier)
                           .duplicateSelected();
                     },
+                  ),
+
+                  // Recolour the selection
+                  PopupMenuButton<int>(
+                    tooltip: 'Change colour',
+                    icon: const Icon(Icons.palette_outlined, size: 18),
+                    style: IconButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    position: PopupMenuPosition.over,
+                    onSelected: (c) => ref
+                        .read(whiteboardControllerProvider.notifier)
+                        .recolorSelected(c),
+                    itemBuilder: (_) => [
+                      for (final (c, name) in const [
+                        (0xFF111827, 'Black'),
+                        (0xFF1E3A8A, 'Blue'),
+                        (0xFFB91C1C, 'Red'),
+                        (0xFF047857, 'Green'),
+                        (0xFF6D28D9, 'Violet'),
+                        (0xFFD97706, 'Orange'),
+                        (0xFFF9FAFB, 'White'),
+                      ])
+                        PopupMenuItem<int>(
+                          value: c,
+                          height: 40,
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  color: Color(c),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.grey.shade400,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(name),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+
+                  // Rotate the selection a quarter turn
+                  IconButton(
+                    icon: const Icon(Icons.rotate_right_rounded, size: 18),
+                    tooltip: 'Rotate 90°',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => ref
+                        .read(whiteboardControllerProvider.notifier)
+                        .rotateSelected(math.pi / 2),
                   ),
 
                   // Delete Selected Button
@@ -534,100 +591,124 @@ class UnifiedBottomBar extends ConsumerWidget {
                   const Divider(height: 1),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 260),
-                    child: ListView.separated(
+                    // Long-press a page and drag it to reorder.
+                    child: ReorderableListView.builder(
                       padding: const EdgeInsets.all(16),
                       scrollDirection: Axis.horizontal,
+                      buildDefaultDragHandles: false,
                       itemCount: project.pages.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 14),
+                      onReorderItem: (from, to) => ref
+                          .read(whiteboardControllerProvider.notifier)
+                          .movePage(from, to),
                       itemBuilder: (context, index) {
                         final isCurrent = index == project.currentPageIndex;
                         final page = project.pages[index];
 
-                        return GestureDetector(
-                          onTap: () {
-                            ref
-                                .read(whiteboardControllerProvider.notifier)
-                                .selectPage(index);
-                            Navigator.pop(ctx);
-                          },
-                          child: Container(
-                            width: 130,
-                            decoration: BoxDecoration(
-                              color: page.background.color,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isCurrent
-                                    ? Theme.of(context).colorScheme.primary
-                                    : (isDark
-                                          ? Colors.grey.shade700
-                                          : Colors.grey.shade300),
-                                width: isCurrent ? 2.5 : 1,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.1),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: Stack(
-                              children: [
-                                Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        '$itemNoun ${index + 1}',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13,
-                                          color: page.background.isDark
-                                              ? Colors.white
-                                              : Colors.black87,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        '${page.strokes.length} strokes',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          color: page.background.isDark
-                                              ? Colors.white60
-                                              : Colors.black54,
-                                        ),
-                                      ),
-                                    ],
+                        return ReorderableDelayedDragStartListener(
+                          key: ValueKey(page.id),
+                          index: index,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 14),
+                            child: GestureDetector(
+                              onTap: () {
+                                ref
+                                    .read(whiteboardControllerProvider.notifier)
+                                    .selectPage(index);
+                                Navigator.pop(ctx);
+                              },
+                              child: Container(
+                                width: 130,
+                                decoration: BoxDecoration(
+                                  color: page.background.color,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: isCurrent
+                                        ? Theme.of(context).colorScheme.primary
+                                        : (isDark
+                                              ? Colors.grey.shade700
+                                              : Colors.grey.shade300),
+                                    width: isCurrent ? 2.5 : 1,
                                   ),
-                                ),
-                                if (project.pages.length > 1)
-                                  Positioned(
-                                    top: 4,
-                                    right: 4,
-                                    child: IconButton(
-                                      icon: const Icon(
-                                        Icons.close_rounded,
-                                        size: 16,
-                                        color: Colors.red,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.1,
                                       ),
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () {
-                                        ref
-                                            .read(
-                                              whiteboardControllerProvider
-                                                  .notifier,
-                                            )
-                                            .deletePage(index);
-                                      },
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 2),
                                     ),
-                                  ),
-                              ],
+                                  ],
+                                ),
+                                child: Stack(
+                                  children: [
+                                    Center(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            '$itemNoun ${index + 1}',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                              color: page.background.isDark
+                                                  ? Colors.white
+                                                  : Colors.black87,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '${page.strokes.length} strokes',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              color: page.background.isDark
+                                                  ? Colors.white60
+                                                  : Colors.black54,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (project.pages.length > 1)
+                                      Positioned(
+                                        top: 4,
+                                        right: 4,
+                                        child: IconButton(
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 16,
+                                            color: Colors.red,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            ref
+                                                .read(
+                                                  whiteboardControllerProvider
+                                                      .notifier,
+                                                )
+                                                .deletePage(index);
+                                          },
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         );
                       },
                     ),
                   ),
+                  if (project.pages.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        'Long-press a ${itemNoun.toLowerCase()} and drag to reorder',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             );

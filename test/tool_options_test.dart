@@ -51,7 +51,7 @@ void main() {
     expect(find.text('Fill shape'), findsOneWidget);
 
     // A tool without options closes the panel.
-    await tester.tap(toolButton('Select (V)'));
+    await tester.tap(toolButton('Laser (L)'));
     await tester.pumpAndSettle();
     expect(find.byType(ToolOptionsPanel), findsNothing);
   });

@@ -7,6 +7,7 @@ import '../../core/backend/backend.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../app/theme/theme.dart';
+import 'cloud_backup.dart';
 import 'account_sheets.dart';
 import 'account_style.dart';
 
@@ -201,6 +202,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                   if (me != null) ...[
                     const SizedBox(height: 16),
                     _UsageCard(me: me),
+                    const SizedBox(height: 16),
+                    const CloudBackupCard(),
                   ],
                   const SizedBox(height: 22),
                   const _SectionLabel('Help & legal'),

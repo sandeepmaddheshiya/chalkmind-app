@@ -331,6 +331,10 @@ class _PaywallSheetState extends ConsumerState<_PaywallSheet> {
             : 'Many more AI answers every day',
       ),
       (Icons.fact_check_outlined, 'Check my work, hints, quizzes and diagrams'),
+      (
+        Icons.cloud_done_outlined,
+        'Cloud backup: get every board back on a new device',
+      ),
       (Icons.menu_book_rounded, 'More PDF look-ups and explanations'),
       (Icons.favorite_outline_rounded, 'Supports an independent education app'),
     ];

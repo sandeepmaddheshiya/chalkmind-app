@@ -55,7 +55,7 @@ class BoardPainter extends CustomPainter {
     }
     for (final text in texts) {
       if (hide && hiddenIds.contains(text.id)) continue;
-      text.layoutPainter.paint(canvas, text.position);
+      text.paint(canvas);
     }
   }
 
@@ -97,6 +97,26 @@ class BoardPainter extends CustomPainter {
 
     final rect = Rect.fromPoints(shape.start, shape.end);
 
+    // Turned box shapes: draw the box shape inside a rotated canvas.
+    final turned = shape.rotation != 0 && shape.isBoxShape;
+    if (turned) {
+      final c = rect.center;
+      canvas.save();
+      canvas.translate(c.dx, c.dy);
+      canvas.rotate(shape.rotation);
+      canvas.translate(-c.dx, -c.dy);
+    }
+    _paintShapeBody(canvas, shape, rect, strokePaint, fillPaint);
+    if (turned) canvas.restore();
+  }
+
+  static void _paintShapeBody(
+    Canvas canvas,
+    ShapeObject shape,
+    Rect rect,
+    Paint strokePaint,
+    Paint? fillPaint,
+  ) {
     // If custom vertices are present (e.g. detected triangle or star), draw exact polygon
     if (shape.customVertices != null && shape.customVertices!.length >= 3) {
       final polyPath = Path();

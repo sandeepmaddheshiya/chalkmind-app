@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'geometry.dart';
 import 'tool_type.dart';
 
 class ShapeObject {
@@ -14,6 +15,10 @@ class ShapeObject {
   final List<Offset>?
   customVertices; // For authentic triangles, stars, polygons
 
+  /// Turn about the centre, in radians. Only used by box-based shapes
+  /// (rectangle, circle, ...); lines and vertex shapes store turned points.
+  final double rotation;
+
   const ShapeObject({
     required this.id,
     required this.shapeType,
@@ -24,13 +29,27 @@ class ShapeObject {
     this.fillColorValue,
     this.isFilled = false,
     this.customVertices,
+    this.rotation = 0,
   });
+
+  /// Whether this shape is drawn from its start/end box (so [rotation]
+  /// applies) rather than from explicit points.
+  bool get isBoxShape =>
+      (customVertices == null || customVertices!.length < 3) &&
+      shapeType != ShapeType.line &&
+      shapeType != ShapeType.arrow;
+
+  /// The start/end box before [rotation].
+  Rect get box => Rect.fromPoints(start, end);
 
   Color get strokeColor => Color(strokeColorValue);
   Color? get fillColor =>
       fillColorValue != null ? Color(fillColorValue!) : null;
 
   Rect get bounds {
+    if (rotation != 0 && isBoxShape) {
+      return rotatedBounds(box.inflate(strokeWidth * 1.5), rotation);
+    }
     if (customVertices != null && customVertices!.isNotEmpty) {
       double minX = customVertices!.first.dx;
       double maxX = customVertices!.first.dx;
@@ -66,6 +85,12 @@ class ShapeObject {
   }
 
   bool hitTest(Offset point, {double threshold = 16.0}) {
+    if (rotation != 0 && isBoxShape) {
+      return copyWith(rotation: 0).hitTest(
+        rotateAround(point, box.center, -rotation),
+        threshold: threshold,
+      );
+    }
     final b = bounds.inflate(threshold);
     if (!b.contains(point)) return false;
 
@@ -143,6 +168,29 @@ class ShapeObject {
       fillColorValue: fillColorValue,
       isFilled: isFilled,
       customVertices: customVertices?.map((v) => v + delta).toList(),
+      rotation: rotation,
+    );
+  }
+
+  /// Rotated/scaled/moved copy. Box shapes keep their box and gain
+  /// [rotation]; lines and vertex shapes have their points turned.
+  ShapeObject transformed(SimilarityTransform t) {
+    if (t.isIdentity) return this;
+    if (isBoxShape) {
+      final c = t.apply(box.center);
+      final half = (end - start) / 2 * t.scale;
+      return copyWith(
+        start: c - half,
+        end: c + half,
+        strokeWidth: strokeWidth * t.scale,
+        rotation: rotation + t.rotation,
+      );
+    }
+    return copyWith(
+      start: t.apply(start),
+      end: t.apply(end),
+      customVertices: customVertices?.map(t.apply).toList(),
+      strokeWidth: strokeWidth * t.scale,
     );
   }
 
@@ -156,6 +204,7 @@ class ShapeObject {
     int? fillColorValue,
     bool? isFilled,
     List<Offset>? customVertices,
+    double? rotation,
   }) {
     return ShapeObject(
       id: id ?? this.id,
@@ -167,6 +216,7 @@ class ShapeObject {
       fillColorValue: fillColorValue ?? this.fillColorValue,
       isFilled: isFilled ?? this.isFilled,
       customVertices: customVertices ?? this.customVertices,
+      rotation: rotation ?? this.rotation,
     );
   }
 
@@ -182,6 +232,7 @@ class ShapeObject {
     'customVertices': customVertices
         ?.map((v) => {'dx': v.dx, 'dy': v.dy})
         .toList(),
+    if (rotation != 0) 'rotation': rotation,
   };
 
   factory ShapeObject.fromJson(Map<String, dynamic> json) {
@@ -209,6 +260,7 @@ class ShapeObject {
             ),
           )
           .toList(),
+      rotation: (json['rotation'] as num?)?.toDouble() ?? 0,
     );
   }
 }

@@ -12,6 +12,7 @@ import '../../features/whiteboard/models/page_model.dart';
 import '../../features/whiteboard/models/project_model.dart';
 import '../../features/whiteboard/rendering/background_painter.dart';
 import '../../features/whiteboard/rendering/board_painter.dart';
+import '../../features/whiteboard/rendering/image_painting.dart';
 
 class ExportService {
   /// The board region an export should cover: the standard page sheet plus
@@ -30,6 +31,9 @@ class ExportService {
     }
     for (final p in page.plots) {
       add(p.rect);
+    }
+    for (final i in page.images) {
+      add(i.bounds);
     }
     if (page.pdf != null) add(page.pdf!.rect);
     return region.inflate(32);
@@ -85,6 +89,8 @@ class ExportService {
     // 3. Shapes, strokes, text, then graph plots (live widgets on the canvas,
     // so they need explicit rendering for export).
     canvas.translate(-region.left, -region.top);
+    final pictures = await ImagePainting.load(page.images);
+    ImagePainting.paint(canvas, page.images, pictures);
     BoardPainter.paintElements(
       canvas,
       strokes: page.strokes,
@@ -95,6 +101,7 @@ class ExportService {
 
     final picture = recorder.endRecording();
     pdfImage?.dispose();
+    ImagePainting.dispose(pictures);
     final img = await picture.toImage(
       (region.width * ratio).round(),
       (region.height * ratio).round(),

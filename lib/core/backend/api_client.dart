@@ -229,6 +229,65 @@ class ApiClient {
     return _send('POST', path, body: body, auth: false, bearer: token);
   }
 
+  /// Authenticated request with a raw byte body and/or a raw byte answer
+  /// (cloud backup files). Large files get long timeouts.
+  Future<Uint8List> bytes(
+    String method,
+    String path, {
+    Uint8List? body,
+    Map<String, String> headers = const {},
+  }) async {
+    var token = await accessToken();
+    if (token == null) {
+      throw const ApiException(401, 'unauthorized', 'Sign in to continue.');
+    }
+    try {
+      return await _sendBytes(method, path, body, headers, token);
+    } on ApiException catch (e) {
+      if (e.status != 401) rethrow;
+      token = await refresh();
+      if (token == null) rethrow;
+      return _sendBytes(method, path, body, headers, token);
+    }
+  }
+
+  Future<Uint8List> _sendBytes(
+    String method,
+    String path,
+    Uint8List? body,
+    Map<String, String> headers,
+    String bearer,
+  ) async {
+    final client = clientFactory();
+    try {
+      final req = http.Request(method, _uri(path));
+      req.headers.addAll(headers);
+      req.headers['Authorization'] = 'Bearer $bearer';
+      if (body != null) {
+        req.headers.putIfAbsent('Content-Type', () => 'application/octet-stream');
+        req.bodyBytes = body;
+      }
+      final res = await http.Response.fromStream(
+        await client.send(req).timeout(const Duration(minutes: 3)),
+      ).timeout(const Duration(minutes: 5));
+      if (res.statusCode >= 200 && res.statusCode < 300) return res.bodyBytes;
+      Map<String, dynamic> json = const {};
+      try {
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is Map<String, dynamic>) json = decoded;
+      } catch (_) {}
+      throw errorFrom(res.statusCode, json);
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(0, 'timeout', 'The server took too long.');
+    } catch (e) {
+      throw ApiException(0, 'network', e.toString());
+    } finally {
+      client.close();
+    }
+  }
+
   Future<Map<String, dynamic>> _authed(
     String method,
     String path, {

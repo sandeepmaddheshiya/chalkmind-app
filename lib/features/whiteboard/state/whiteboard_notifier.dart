@@ -11,6 +11,8 @@ import '../../../core/storage/recovery_service.dart';
 import '../history/board_command.dart';
 import '../history/history_manager.dart';
 import '../models/background_style.dart';
+import '../models/geometry.dart';
+import '../models/image_model.dart';
 import '../models/page_model.dart';
 import '../models/pdf_page_attachment.dart';
 import '../models/plot_model.dart';
@@ -173,6 +175,13 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
     state = state.copyWith(selectedFontSize: size.clamp(12.0, 72.0));
   }
 
+  void setLassoSelect(bool lasso) => state = state.copyWith(lassoSelect: lasso);
+
+  void toggleRuler() => state = state.copyWith(showRuler: !state.showRuler);
+
+  void toggleProtractor() =>
+      state = state.copyWith(showProtractor: !state.showProtractor);
+
   void setEraserRadius(double r) {
     state = state.copyWith(eraserRadius: r.clamp(6.0, 60.0));
   }
@@ -196,9 +205,19 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
 
   // --- Drawing & Content Mutations ---
 
-  void addStroke(Stroke stroke) {
+  /// Adds ink. [recognize] false skips shape and maths recognition (e.g. a
+  /// line drawn along the ruler is already exact).
+  void addStroke(Stroke stroke, {bool recognize = true}) {
     final command = AddStrokeCommand(stroke);
     _executeCommand(command);
+    if (!recognize) {
+      _inkSeq++;
+      _cancelIdleWait();
+      if (state.shapeSuggestion != null) {
+        state = state.copyWith(shapeSuggestion: () => null);
+      }
+      return;
+    }
 
     // More ink right after an '=' means the writer is carrying on (often
     // writing the answer themselves): don't spend an AI answer on it.
@@ -317,7 +336,9 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
     });
     if (!await idle.future || stale() || _inkSeq != inkAtEquals) return;
     await _triggerVisionAiMath(
-      HandwritingMathEngine.getProblemStrokes(state.project.currentPage.strokes),
+      HandwritingMathEngine.getProblemStrokes(
+        state.project.currentPage.strokes,
+      ),
       placement: placement,
       targetIds: eq.consumedStrokeIds,
     );
@@ -781,10 +802,12 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
       removedShapes: missing(before.shapes, after.shapes, (e) => e.id),
       removedTexts: missing(before.texts, after.texts, (e) => e.id),
       removedPlots: missing(before.plots, after.plots, (e) => e.id),
+      removedImages: missing(before.images, after.images, (e) => e.id),
       addedStrokes: missing(after.strokes, before.strokes, (e) => e.id),
       addedShapes: missing(after.shapes, before.shapes, (e) => e.id),
       addedTexts: missing(after.texts, before.texts, (e) => e.id),
       addedPlots: missing(after.plots, before.plots, (e) => e.id),
+      addedImages: missing(after.images, before.images, (e) => e.id),
     );
     if (cmd.isEmpty) return;
     if (alreadyApplied) {
@@ -863,6 +886,7 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
       previousShapes: page.shapes,
       previousTexts: page.texts,
       previousPlots: page.plots,
+      previousImages: page.images,
     );
     _executeCommand(command);
   }
@@ -897,6 +921,9 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
       shapes: shapesToDelete,
       texts: textsToDelete,
       plots: plotsToDelete,
+      images: page.images
+          .where((e) => state.selectedObjectIds.contains(e.id))
+          .toList(),
     );
     _executeCommand(command);
     state = state.copyWith(selectedObjectIds: {});
@@ -920,7 +947,123 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
         for (final s in page.shapes) s.id,
         for (final t in page.texts) t.id,
         for (final p in page.plots) p.id,
+        for (final i in page.images) i.id,
       },
+    );
+  }
+
+  /// Box around the selected elements (null when nothing is selected).
+  Rect? get selectionBounds {
+    final ids = state.selectedObjectIds;
+    if (ids.isEmpty) return null;
+    final page = state.project.currentPage;
+    Rect? r;
+    void add(Rect b) => r = r == null ? b : r!.expandToInclude(b);
+    for (final e in page.strokes) {
+      if (ids.contains(e.id)) add(e.bounds);
+    }
+    for (final e in page.shapes) {
+      if (ids.contains(e.id)) add(e.bounds);
+    }
+    for (final e in page.texts) {
+      if (ids.contains(e.id)) add(e.bounds);
+    }
+    for (final e in page.plots) {
+      if (ids.contains(e.id)) add(e.rect);
+    }
+    for (final e in page.images) {
+      if (ids.contains(e.id)) add(e.bounds);
+    }
+    return r;
+  }
+
+  /// Applies [edit] to every selected element as one undoable step.
+  void _editSelected(
+    String description, {
+    Stroke Function(Stroke)? stroke,
+    ShapeObject Function(ShapeObject)? shape,
+    TextObject Function(TextObject)? text,
+    PlotObject Function(PlotObject)? plot,
+    ImageObject Function(ImageObject)? image,
+  }) {
+    final ids = state.selectedObjectIds;
+    if (ids.isEmpty) return;
+    final page = state.project.currentPage;
+    final before = <String, Object>{};
+    final after = <String, Object>{};
+    void edit<T extends Object>(
+      List<T> list,
+      String Function(T) idOf,
+      T Function(T)? f,
+    ) {
+      if (f == null) return;
+      for (final e in list) {
+        if (!ids.contains(idOf(e))) continue;
+        before[idOf(e)] = e;
+        after[idOf(e)] = f(e);
+      }
+    }
+
+    edit(page.strokes, (e) => e.id, stroke);
+    edit(page.shapes, (e) => e.id, shape);
+    edit(page.texts, (e) => e.id, text);
+    edit(page.plots, (e) => e.id, plot);
+    edit(page.images, (e) => e.id, image);
+    if (after.isEmpty) return;
+    _executeCommand(
+      UpdateElementsCommand(
+        before: before,
+        after: after,
+        description: description,
+      ),
+    );
+  }
+
+  /// Resizes / rotates / moves the selection as one undoable step.
+  void transformSelected(SimilarityTransform t) {
+    if (t.isIdentity) return;
+    _editSelected(
+      t.rotation != 0 ? 'Rotate' : 'Resize',
+      stroke: (e) => e.transformed(t),
+      shape: (e) => e.transformed(t),
+      text: (e) => e.transformed(t),
+      plot: (e) => e.transformed(t),
+      image: (e) => e.transformed(t),
+    );
+  }
+
+  /// Turns the selection by [angle] radians about its centre.
+  void rotateSelected(double angle) {
+    final b = selectionBounds;
+    if (b == null) return;
+    transformSelected(SimilarityTransform(pivot: b.center, rotation: angle));
+  }
+
+  /// Gives every selected element [colorValue] (pictures keep theirs).
+  void recolorSelected(int colorValue) {
+    final c = Color(colorValue);
+    _editSelected(
+      'Recolour',
+      stroke: (e) => e.copyWith(colorValue: colorValue),
+      shape: (e) => e.copyWith(
+        strokeColorValue: colorValue,
+        fillColorValue: e.isFilled
+            ? c.withValues(alpha: 0.25).toARGB32()
+            : null,
+      ),
+      text: (e) => e.copyWith(colorValue: colorValue),
+      plot: (e) => e.copyWith(colorValue: colorValue),
+    );
+  }
+
+  /// Adds a picture as one undoable step and selects it.
+  void insertImage(ImageObject image) {
+    _executeCommand(
+      AddElementsCommand(description: 'Insert Picture', images: [image]),
+    );
+    state = state.copyWith(
+      currentTool: ToolType.select,
+      selectedObjectIds: {image.id},
     );
   }
 
@@ -933,6 +1076,7 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
       shapes: page.shapes.where((e) => ids.contains(e.id)).toList(),
       texts: page.texts.where((e) => ids.contains(e.id)).toList(),
       plots: page.plots.where((e) => ids.contains(e.id)).toList(),
+      images: page.images.where((e) => ids.contains(e.id)).toList(),
     );
     return c.isEmpty ? null : c;
   }
@@ -980,6 +1124,9 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
       for (final p in c.plots)
         p.copyWith(id: _uuid.v4(), rect: p.rect.shift(d)),
     ];
+    final images = [
+      for (final i in c.images) i.translate(d).copyWith(id: _uuid.v4()),
+    ];
     _executeCommand(
       AddElementsCommand(
         description: description,
@@ -987,6 +1134,7 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
         shapes: shapes,
         texts: texts,
         plots: plots,
+        images: images,
       ),
     );
     state = state.copyWith(
@@ -996,6 +1144,7 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
         ...shapes.map((e) => e.id),
         ...texts.map((e) => e.id),
         ...plots.map((e) => e.id),
+        ...images.map((e) => e.id),
       },
     );
   }
@@ -1199,6 +1348,27 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
     _switchToProject(updatedProject);
   }
 
+  /// Moves the page at [from] so it ends up at index [to].
+  void movePage(int from, int to) {
+    final pages = List<PageModel>.from(state.project.pages);
+    if (from < 0 || from >= pages.length) return;
+    to = to.clamp(0, pages.length - 1);
+    if (from == to) return;
+    final currentId = state.project.currentPage.id;
+    pages.insert(to, pages.removeAt(from));
+    final reindexed = [
+      for (int i = 0; i < pages.length; i++)
+        pages[i].copyWith(pageNumber: i + 1),
+    ];
+    final updated = state.project.copyWith(
+      pages: reindexed,
+      currentPageIndex: reindexed.indexWhere((p) => p.id == currentId),
+      updatedAt: DateTime.now(),
+    );
+    state = state.copyWith(project: updated);
+    _scheduleAutosave(updated);
+  }
+
   void selectPage(int index) {
     if (index < 0 || index >= state.project.pages.length) return;
     if (index == state.project.currentPageIndex) return;
@@ -1294,9 +1464,19 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
     _recoveryService.scheduleRecoverySave(project);
     _autosaveTimer?.cancel();
     _autosaveTimer = Timer(const Duration(milliseconds: 800), () {
-      _storageService.saveProject(project).catchError((Object e) {
-        debugPrint('WhiteboardNotifier: autosave failed: $e');
-      });
+      _storageService
+          .saveProject(project)
+          .then((_) {
+            // Saved for real: the crash-recovery draft is no longer needed
+            // (it made the home screen offer to "restore" saved work). Keep
+            // it if newer changes are still waiting to be saved.
+            if (!(_autosaveTimer?.isActive ?? false)) {
+              return _recoveryService.clearRecoveryDraft();
+            }
+          })
+          .catchError((Object e) {
+            debugPrint('WhiteboardNotifier: autosave failed: $e');
+          });
     });
   }
 
@@ -1324,7 +1504,8 @@ class WhiteboardNotifier extends Notifier<WhiteboardState> {
 
     // A shape offer whose ink is gone (erased, deleted) is stale.
     final suggestion = state.shapeSuggestion;
-    final stale = suggestion != null &&
+    final stale =
+        suggestion != null &&
         !newPage.strokes.any((st) => st.id == suggestion.originalStroke.id);
 
     state = state.copyWith(
@@ -1344,12 +1525,18 @@ class _ClipboardContent {
   final List<ShapeObject> shapes;
   final List<TextObject> texts;
   final List<PlotObject> plots;
+  final List<ImageObject> images;
   const _ClipboardContent({
     required this.strokes,
     required this.shapes,
     required this.texts,
     required this.plots,
+    this.images = const [],
   });
   bool get isEmpty =>
-      strokes.isEmpty && shapes.isEmpty && texts.isEmpty && plots.isEmpty;
+      strokes.isEmpty &&
+      shapes.isEmpty &&
+      texts.isEmpty &&
+      plots.isEmpty &&
+      images.isEmpty;
 }

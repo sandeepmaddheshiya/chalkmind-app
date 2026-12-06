@@ -147,8 +147,10 @@ class ProjectStorageService {
             await file.readAsString(),
           );
           final docIds = {
-            for (final p in project.pages)
+            for (final p in project.pages) ...[
               if (p.pdf != null) p.pdf!.docId,
+              for (final i in p.images) i.docId,
+            ],
           };
           for (final id in docIds) {
             await AssetStore.deleteDoc(id);

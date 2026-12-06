@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import '../../core/backup/backup_controller.dart';
+import '../account/cloud_backup.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../whiteboard/models/background_style.dart';
@@ -46,6 +50,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _recoverableProject = draft;
         _isLoading = false;
       });
+      // Back up what changed (Plus), or at least learn what's in the cloud.
+      final backup = ref.read(backupControllerProvider.notifier);
+      if (ref.read(backupControllerProvider).status == null) {
+        await backup.refreshStatus();
+      }
+      unawaited(backup.maybeAutoBackup());
     }
   }
 
@@ -161,6 +171,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     if (confirmed == true) {
       await ref.read(projectStorageProvider).deleteProject(projectId);
+      unawaited(
+        ref.read(backupControllerProvider.notifier).boardDeleted(projectId),
+      );
       await _loadData();
     }
   }
@@ -338,6 +351,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
               ],
+
+              // Boards in the cloud backup that this device doesn't have.
+              CloudRestoreBanner(onRestored: _loadData),
 
               // 2. Quick Starter Templates Bar
               Row(

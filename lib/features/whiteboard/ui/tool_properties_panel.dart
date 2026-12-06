@@ -12,7 +12,8 @@ bool toolHasOptions(ToolType tool) =>
     tool.isDrawingTool ||
     tool.isEraser ||
     tool == ToolType.shape ||
-    tool == ToolType.text;
+    tool == ToolType.text ||
+    tool == ToolType.select;
 
 /// The options for one tool only: pens get colour and thickness, the eraser
 /// its mode and size, shapes their type and fill, text its size.
@@ -87,6 +88,7 @@ class ToolOptionsPanel extends ConsumerWidget {
     if (tool.isEraser) return const _EraserOptions();
     if (tool == ToolType.shape) return const _ShapeOptions();
     if (tool == ToolType.text) return const _TextOptions();
+    if (tool == ToolType.select) return const _SelectOptions();
     return _InkOptions(tool: tool);
   }
 }
@@ -298,6 +300,58 @@ class _ShapeOptions extends ConsumerWidget {
           title: const Text('Fill shape', style: TextStyle(fontSize: 13)),
           value: s.isShapeFilled,
           onChanged: (_) => n.toggleShapeFilled(),
+        ),
+      ],
+    );
+  }
+}
+
+class _SelectOptions extends ConsumerWidget {
+  const _SelectOptions();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lasso = ref.watch(
+      whiteboardControllerProvider.select((s) => s.lassoSelect),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _Label('Select by'),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: true,
+                icon: Icon(Icons.gesture_rounded, size: 16),
+                label: Text('Lasso', style: TextStyle(fontSize: 12)),
+              ),
+              ButtonSegment(
+                value: false,
+                icon: Icon(Icons.crop_square_rounded, size: 16),
+                label: Text('Rectangle', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+            selected: {lasso},
+            onSelectionChanged: (v) => ref
+                .read(whiteboardControllerProvider.notifier)
+                .setLassoSelect(v.first),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          lasso
+              ? 'Draw a loop around what you want to select.'
+              : 'Drag a box over what you want to select.',
+          style: const TextStyle(fontSize: 11, color: Colors.grey),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Then drag a corner dot to resize, the round handle on top to '
+          'rotate, or use the bar below to recolour.',
+          style: TextStyle(fontSize: 11, color: Colors.grey),
         ),
       ],
     );

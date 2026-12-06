@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'geometry.dart';
+
 class TextObject {
   final String id;
   final String text;
@@ -9,6 +11,9 @@ class TextObject {
   final bool isBold;
   final bool isItalic;
 
+  /// Turn about the text's centre, in radians.
+  final double rotation;
+
   const TextObject({
     required this.id,
     required this.text,
@@ -17,6 +22,7 @@ class TextObject {
     required this.colorValue,
     this.isBold = false,
     this.isItalic = false,
+    this.rotation = 0,
   });
 
   Color get color => Color(colorValue);
@@ -42,7 +48,11 @@ class TextObject {
     textDirection: TextDirection.ltr,
   )..layout();
 
-  Rect get bounds => _boundsCache[this] ??= _computeBounds();
+  Rect get bounds =>
+      _boundsCache[this] ??= rotatedBounds(unrotatedBounds, rotation);
+
+  /// The text's box before [rotation] is applied.
+  Rect get unrotatedBounds => _computeBounds();
 
   Rect _computeBounds() {
     final textPainter = layoutPainter;
@@ -57,7 +67,35 @@ class TextObject {
   }
 
   bool hitTest(Offset point) {
-    return bounds.contains(point);
+    if (rotation == 0) return bounds.contains(point);
+    final r = unrotatedBounds;
+    return r.contains(rotateAround(point, r.center, -rotation));
+  }
+
+  /// Paints the text, turned by [rotation] about its centre.
+  void paint(Canvas canvas) {
+    if (rotation == 0) {
+      layoutPainter.paint(canvas, position);
+      return;
+    }
+    final c = unrotatedBounds.center;
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    canvas.rotate(rotation);
+    canvas.translate(-c.dx, -c.dy);
+    layoutPainter.paint(canvas, position);
+    canvas.restore();
+  }
+
+  /// Rotated/scaled/moved copy (font size scales).
+  TextObject transformed(SimilarityTransform t) {
+    final c = t.apply(unrotatedBounds.center);
+    final next = copyWith(
+      fontSize: fontSize * t.scale,
+      rotation: rotation + t.rotation,
+    );
+    final p = next.layoutPainter;
+    return next.copyWith(position: c - Offset(p.width / 2, p.height / 2));
   }
 
   TextObject translate(Offset delta) {
@@ -69,6 +107,7 @@ class TextObject {
       colorValue: colorValue,
       isBold: isBold,
       isItalic: isItalic,
+      rotation: rotation,
     );
     // Translation doesn't change size: carry the cached layout over.
     final cached = _boundsCache[this];
@@ -86,6 +125,7 @@ class TextObject {
     int? colorValue,
     bool? isBold,
     bool? isItalic,
+    double? rotation,
   }) {
     return TextObject(
       id: id ?? this.id,
@@ -95,6 +135,7 @@ class TextObject {
       colorValue: colorValue ?? this.colorValue,
       isBold: isBold ?? this.isBold,
       isItalic: isItalic ?? this.isItalic,
+      rotation: rotation ?? this.rotation,
     );
   }
 
@@ -106,6 +147,7 @@ class TextObject {
     'colorValue': colorValue,
     'isBold': isBold,
     'isItalic': isItalic,
+    if (rotation != 0) 'rotation': rotation,
   };
 
   factory TextObject.fromJson(Map<String, dynamic> json) {
@@ -121,6 +163,7 @@ class TextObject {
       colorValue: json['colorValue'] as int,
       isBold: json['isBold'] as bool? ?? false,
       isItalic: json['isItalic'] as bool? ?? false,
+      rotation: (json['rotation'] as num?)?.toDouble() ?? 0,
     );
   }
 }

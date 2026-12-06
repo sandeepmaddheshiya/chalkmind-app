@@ -6,7 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import '../../../core/storage/asset_store.dart';
 import '../pdf/pdf_page_renderer.dart';
+import '../models/geometry.dart';
+import '../models/image_model.dart';
+import 'geometry_instruments.dart';
 import '../models/page_model.dart';
 import '../models/pdf_page_attachment.dart';
 import '../models/shape_model.dart';
@@ -18,6 +22,7 @@ import '../rendering/active_stroke_painter.dart';
 import '../rendering/background_painter.dart';
 import '../rendering/board_painter.dart';
 import '../rendering/selection_painter.dart';
+import '../models/plot_model.dart';
 import '../state/whiteboard_notifier.dart';
 import '../ui/canvas_zoom_controls.dart';
 import '../ui/interactive_plot_widget.dart';
@@ -34,7 +39,10 @@ class _LiveGesture extends ChangeNotifier {
   Offset? eraser;
   Offset? laser;
   Rect? marquee;
-  Offset dragOffset = Offset.zero;
+  List<Offset>? lasso;
+
+  /// Live move / resize / rotate of the selection (applied on release).
+  SimilarityTransform xf = SimilarityTransform.identity;
 
   void changed() => notifyListeners();
 
@@ -45,7 +53,8 @@ class _LiveGesture extends ChangeNotifier {
     eraser = null;
     laser = null;
     marquee = null;
-    dragOffset = Offset.zero;
+    lasso = null;
+    xf = SimilarityTransform.identity;
     notifyListeners();
   }
 }
@@ -66,6 +75,19 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
   Offset? _dragStart;
   bool _isPressingSelection = false; // pointer down on selection, not yet moved
   bool _isMovingSelected = false; // drag preview active (hides originals)
+  _SelDrag _selDrag = _SelDrag.move;
+  Offset _selPivot = Offset.zero;
+  double _selStartDist = 1;
+  double _selStartAngle = 0;
+
+  // Ruler / protractor (shown from the menu; not saved with the board)
+  RulerTool? _ruler;
+  ProtractorTool? _protractor;
+  final ValueNotifier<int> _instrumentsTick = ValueNotifier(0);
+  InstrumentGrab? _instrumentGrab;
+  Offset _instrumentLast = Offset.zero;
+  double _instrumentAngleOffset = 0;
+  int? _rulerSide; // edge the current pen stroke is locked to
 
   // Eraser
   Offset? _lastErasePoint;
@@ -312,6 +334,9 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     for (final p in page.plots) {
       add(p.rect);
     }
+    for (final i in page.images) {
+      add(i.bounds);
+    }
     return r;
   }
 
@@ -324,6 +349,12 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
         if (j >= 0 && j < project.pages.length && project.pages[j].pdf != null)
           project.pages[j].pdf!,
     ];
+  }
+
+  /// Board point at the middle of the visible area.
+  Offset _viewCenter() {
+    final v = _viewport;
+    return v == null ? _sheet.center : _toCanvasPoint(v.center(Offset.zero));
   }
 
   Offset _toCanvasPoint(Offset screenPoint) {
@@ -341,6 +372,7 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     _transformController.removeListener(_onTransformChanged);
     _transformController.dispose();
     _gesture.dispose();
+    _instrumentsTick.dispose();
     super.dispose();
   }
 
@@ -355,6 +387,8 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     }
     _isPressingSelection = false;
     _dragStart = null;
+    _instrumentGrab = null;
+    _rulerSide = null;
     _gesture.clearAll();
   }
 
@@ -375,6 +409,8 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
           shapeType: s.selectedShapeType,
           filled: s.isShapeFilled,
           eraser: s.eraserRadius,
+          ruler: s.showRuler,
+          protractor: s.showProtractor,
         ),
       ),
     );
@@ -437,6 +473,21 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
       for (final p in currentPage.plots) {
         if (selectedIds.contains(p.id)) add(p.rect);
       }
+      for (final i in currentPage.images) {
+        if (selectedIds.contains(i.id)) add(i.bounds);
+      }
+    }
+
+    // Show / hide the geometry instruments, placed in view when opened.
+    if (view.ruler != (_ruler != null)) {
+      _ruler = view.ruler
+          ? RulerTool(center: _viewCenter() + const Offset(0, 120))
+          : null;
+    }
+    if (view.protractor != (_protractor != null)) {
+      _protractor = view.protractor
+          ? ProtractorTool(center: _viewCenter() + const Offset(0, -40))
+          : null;
     }
 
     final tool = view.tool;
@@ -526,6 +577,19 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
                             neighbours: _neighbourPdfPages(),
                           ),
 
+                        // Pictures (under shapes and ink)
+                        for (final img in currentPage.images)
+                          if (_isMovingSelected && selectedIds.contains(img.id))
+                            AnimatedBuilder(
+                              key: ValueKey(img.id),
+                              animation: _gesture,
+                              builder: (context, _) => _BoardImage(
+                                image: img.transformed(_gesture.xf),
+                              ),
+                            )
+                          else
+                            _BoardImage(key: ValueKey(img.id), image: img),
+
                         // Committed board content
                         Positioned.fill(
                           child: IgnorePointer(
@@ -550,9 +614,8 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
                               key: ValueKey(plot.id),
                               animation: _gesture,
                               builder: (context, _) => InteractivePlotWidget(
-                                plot: plot,
+                                plot: _previewPlot(plot),
                                 isDarkCanvas: currentPage.background.isDark,
-                                previewOffset: _gesture.dragOffset,
                               ),
                             )
                           else
@@ -585,6 +648,22 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
                                   gesture: _gesture,
                                   bounds: selectedBounds,
                                   isDragging: _isMovingSelected,
+                                  view: _transformController,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                        // Ruler / protractor
+                        if (_ruler != null || _protractor != null)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                painter: InstrumentsPainter(
+                                  ruler: _ruler,
+                                  protractor: _protractor,
+                                  isDark: currentPage.background.isDark,
+                                  repaint: _instrumentsTick,
                                 ),
                               ),
                             ),
@@ -820,6 +899,13 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     final state = ref.read(whiteboardControllerProvider);
     final notifier = ref.read(whiteboardControllerProvider.notifier);
     final tool = state.currentTool;
+    final isStylus =
+        event.kind == PointerDeviceKind.stylus ||
+        event.kind == PointerDeviceKind.invertedStylus;
+
+    // Ruler / protractor: knob turns it, body moves it (a pen on the ruler
+    // still draws).
+    if (_grabInstrument(point, isStylus: isStylus, tool: tool)) return;
 
     // On a page, ink, shapes and text start only on the sheet.
     if ((tool.isDrawingTool || tool == ToolType.shape) && _offSheet(point)) {
@@ -827,13 +913,19 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     }
 
     if (tool.isDrawingTool) {
+      // Starting next to a ruler edge draws straight along it.
+      _rulerSide = _ruler?.edgeNear(point);
       _gesture.points
         ..clear()
-        ..add(_point(point, event));
+        ..add(_point(_snapToRuler(point), event));
       _gesture.changed();
     } else if (tool.isEraser) {
       notifier.beginEraseGesture();
-      notifier.eraseAlong(point, point, radius: ref.read(whiteboardControllerProvider).eraserRadius);
+      notifier.eraseAlong(
+        point,
+        point,
+        radius: ref.read(whiteboardControllerProvider).eraserRadius,
+      );
       _lastErasePoint = point;
       _gesture.eraser = point;
       _gesture.changed();
@@ -846,7 +938,13 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
       _gesture.changed();
     } else if (tool == ToolType.select) {
       final additive = HardwareKeyboard.instance.isShiftPressed;
+      _selDrag = _SelDrag.move;
       if (!additive &&
+          selectedBounds != null &&
+          _grabSelectionHandle(point, selectedBounds)) {
+        _isPressingSelection = true;
+        _dragStart = point;
+      } else if (!additive &&
           selectedBounds != null &&
           selectedBounds.contains(point)) {
         _isPressingSelection = true;
@@ -865,7 +963,11 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
           }
         } else {
           if (!additive) notifier.setSelectedObjects({});
-          _gesture.marquee = Rect.fromPoints(point, point);
+          if (state.lassoSelect) {
+            _gesture.lasso = [point];
+          } else {
+            _gesture.marquee = Rect.fromPoints(point, point);
+          }
           _gesture.changed();
         }
       }
@@ -874,8 +976,13 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
 
   void _handlePointerMove(Offset point, PointerMoveEvent event) {
     final tool = ref.read(whiteboardControllerProvider).currentTool;
+    if (_instrumentGrab != null) {
+      _dragInstrument(point);
+      return;
+    }
 
     if (tool.isDrawingTool) {
+      point = _snapToRuler(point);
       if (_gesture.points.isEmpty) return;
       final last = _gesture.points.last;
       // Skip sub-pixel jitter: keeps stroke data lean without visible loss.
@@ -887,8 +994,13 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
       _gesture.changed();
     } else if (tool.isEraser) {
       final from = _lastErasePoint ?? point;
-      ref.read(whiteboardControllerProvider.notifier).eraseAlong(from, point,
-          radius: ref.read(whiteboardControllerProvider).eraserRadius);
+      ref
+          .read(whiteboardControllerProvider.notifier)
+          .eraseAlong(
+            from,
+            point,
+            radius: ref.read(whiteboardControllerProvider).eraserRadius,
+          );
       _lastErasePoint = point;
       _gesture.eraser = point;
       _gesture.changed();
@@ -906,7 +1018,12 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
           setState(() => _isMovingSelected = true);
         }
         if (_isMovingSelected) {
-          _gesture.dragOffset = delta;
+          _gesture.xf = _selectionTransform(point, delta);
+          _gesture.changed();
+        }
+      } else if (_gesture.lasso != null) {
+        if ((point - _gesture.lasso!.last).distance > 3) {
+          _gesture.lasso!.add(point);
           _gesture.changed();
         }
       } else if (_gesture.marquee != null) {
@@ -921,8 +1038,14 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     final notifier = ref.read(whiteboardControllerProvider.notifier);
     const uuid = Uuid();
     final tool = state.currentTool;
+    if (_instrumentGrab != null) {
+      _instrumentGrab = null;
+      return;
+    }
 
     if (tool.isDrawingTool) {
+      final alongRuler = _rulerSide != null;
+      _rulerSide = null;
       if (_gesture.points.isNotEmpty) {
         final stroke = Stroke(
           id: uuid.v4(),
@@ -934,7 +1057,7 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
               : (tool == ToolType.pencil ? 0.7 : 1.0),
           toolType: tool,
         );
-        notifier.addStroke(stroke);
+        notifier.addStroke(stroke, recognize: !alongRuler);
       }
       _gesture.points.clear();
       _gesture.changed();
@@ -980,14 +1103,29 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
         );
         _gesture.marquee = null;
       }
+      if (_gesture.lasso != null) {
+        final poly = _gesture.lasso!;
+        final inside = poly.length >= 3
+            ? _findObjectsInLasso(poly)
+            : <String>{};
+        final additive = HardwareKeyboard.instance.isShiftPressed;
+        notifier.setSelectedObjects(
+          additive ? {...state.selectedObjectIds, ...inside} : inside,
+        );
+        _gesture.lasso = null;
+      }
       if (_isMovingSelected) {
-        // One undoable move for the whole drag.
-        notifier.translateSelected(_gesture.dragOffset);
+        // One undoable step for the whole drag.
+        if (_selDrag == _SelDrag.move) {
+          notifier.translateSelected(_gesture.xf.translation);
+        } else {
+          notifier.transformSelected(_gesture.xf);
+        }
         setState(() => _isMovingSelected = false);
       } else if (_isPressingSelection) {
         _maybeEditOnDoubleTap(point);
       }
-      _gesture.dragOffset = Offset.zero;
+      _gesture.xf = SimilarityTransform.identity;
       _isPressingSelection = false;
       _dragStart = null;
       _gesture.changed();
@@ -1034,6 +1172,9 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     for (final plot in currentPage.plots.reversed) {
       if (plot.rect.contains(point)) return plot.id;
     }
+    for (final img in currentPage.images.reversed) {
+      if (img.hitTest(point)) return img.id;
+    }
     return null;
   }
 
@@ -1055,7 +1196,149 @@ class _WhiteboardCanvasState extends ConsumerState<WhiteboardCanvas> {
     for (final plot in currentPage.plots) {
       if (marquee.overlaps(plot.rect)) ids.add(plot.id);
     }
+    for (final img in currentPage.images) {
+      if (marquee.overlaps(img.bounds)) ids.add(img.id);
+    }
     return ids;
+  }
+
+  /// Elements inside a free-hand lasso: ink when most of it is inside,
+  /// everything else when its centre is.
+  Set<String> _findObjectsInLasso(List<Offset> poly) {
+    final page = ref.read(whiteboardControllerProvider).project.currentPage;
+    final ids = <String>{};
+    bool centre(Rect r) => pointInPolygon(r.center, poly);
+    for (final s in page.strokes) {
+      final pts = s.points;
+      if (pts.isEmpty) continue;
+      final step = math.max(1, pts.length ~/ 40);
+      var total = 0, inside = 0;
+      for (var i = 0; i < pts.length; i += step) {
+        total++;
+        if (pointInPolygon(pts[i].offset, poly)) inside++;
+      }
+      if (inside >= total * 0.6) ids.add(s.id);
+    }
+    for (final e in page.shapes) {
+      if (centre(e.bounds)) ids.add(e.id);
+    }
+    for (final e in page.texts) {
+      if (centre(e.bounds)) ids.add(e.id);
+    }
+    for (final e in page.plots) {
+      if (centre(e.rect)) ids.add(e.id);
+    }
+    for (final e in page.images) {
+      if (centre(e.bounds)) ids.add(e.id);
+    }
+    return ids;
+  }
+
+  // --- Selection handles ---------------------------------------------
+
+  /// Board units per screen pixel (handles keep a constant on-screen size).
+  double get _px => 1 / _scaleOf(_transformController.value);
+
+  /// Starts a resize (corner) or rotate (knob above the box) drag.
+  bool _grabSelectionHandle(Offset point, Rect b) {
+    final k = _px;
+    final knob = _rotateKnob(b, k);
+    if ((point - knob).distance <= 24 * k) {
+      _selDrag = _SelDrag.rotate;
+      _selPivot = b.center;
+      _selStartAngle = (point - _selPivot).direction;
+      return true;
+    }
+    final corners = [b.topLeft, b.topRight, b.bottomRight, b.bottomLeft];
+    for (var i = 0; i < 4; i++) {
+      if ((point - corners[i]).distance <= 22 * k) {
+        _selDrag = _SelDrag.scale;
+        _selPivot = corners[(i + 2) % 4];
+        _selStartDist = math.max(1, (point - _selPivot).distance);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static Offset _rotateKnob(Rect b, double k) =>
+      Offset(b.center.dx, b.top - 40 * k);
+
+  SimilarityTransform _selectionTransform(Offset point, Offset delta) {
+    switch (_selDrag) {
+      case _SelDrag.move:
+        return SimilarityTransform.move(delta);
+      case _SelDrag.scale:
+        final s = ((point - _selPivot).distance / _selStartDist).clamp(
+          0.1,
+          20.0,
+        );
+        return SimilarityTransform(pivot: _selPivot, scale: s);
+      case _SelDrag.rotate:
+        final a = snapAngle((point - _selPivot).direction - _selStartAngle);
+        return SimilarityTransform(pivot: _selPivot, rotation: a);
+    }
+  }
+
+  PlotObject _previewPlot(PlotObject p) => p.transformed(_gesture.xf);
+
+  // --- Ruler & protractor -----------------------------------------------
+
+  bool _grabInstrument(
+    Offset p, {
+    required bool isStylus,
+    required ToolType tool,
+  }) {
+    final r = _ruler, pr = _protractor;
+    if (r == null && pr == null) return false;
+    // A pen on the ruler draws (straight along its edge).
+    final penDraws = isStylus && tool.isDrawingTool;
+    InstrumentGrab? g;
+    if (r != null && (p - r.knob).distance <= 30) {
+      g = InstrumentGrab.rotateRuler;
+    } else if (pr != null && (p - pr.knob).distance <= 30) {
+      g = InstrumentGrab.rotateProtractor;
+    } else if (r != null && r.contains(p) && !penDraws) {
+      g = InstrumentGrab.moveRuler;
+    } else if (pr != null && pr.contains(p) && !penDraws) {
+      g = InstrumentGrab.moveProtractor;
+    }
+    if (g == null) return false;
+    _instrumentGrab = g;
+    _instrumentLast = p;
+    if (g == InstrumentGrab.rotateRuler) {
+      _instrumentAngleOffset = (p - r!.center).direction - r.angle;
+    } else if (g == InstrumentGrab.rotateProtractor) {
+      _instrumentAngleOffset = (p - pr!.center).direction - pr.angle;
+    }
+    return true;
+  }
+
+  void _dragInstrument(Offset p) {
+    final d = p - _instrumentLast;
+    _instrumentLast = p;
+    switch (_instrumentGrab!) {
+      case InstrumentGrab.moveRuler:
+        _ruler!.center += d;
+      case InstrumentGrab.moveProtractor:
+        _protractor!.center += d;
+      case InstrumentGrab.rotateRuler:
+        _ruler!.angle = snapAngle(
+          (p - _ruler!.center).direction - _instrumentAngleOffset,
+        );
+      case InstrumentGrab.rotateProtractor:
+        _protractor!.angle = snapAngle(
+          (p - _protractor!.center).direction - _instrumentAngleOffset,
+        );
+    }
+    _instrumentsTick.value++;
+  }
+
+  Offset _snapToRuler(Offset p) {
+    final side = _rulerSide, r = _ruler;
+    if (side == null || r == null) return p;
+    final w = ref.read(whiteboardControllerProvider).selectedStrokeWidth;
+    return r.projectOnEdge(p, side, w / 2 + 1);
   }
 
   Future<void> _showTextDialog({
@@ -1317,20 +1600,68 @@ class _LiveSelectionPainter extends CustomPainter {
   final _LiveGesture gesture;
   final Rect? bounds;
   final bool isDragging;
+  final TransformationController view;
 
   _LiveSelectionPainter({
     required this.gesture,
     required this.bounds,
     required this.isDragging,
-  }) : super(repaint: gesture);
+    required this.view,
+  }) : super(repaint: Listenable.merge([gesture, view]));
 
   @override
   void paint(Canvas canvas, Size size) {
-    SelectionPainter(
-      selectionMarquee: gesture.marquee,
-      boundingBox: bounds?.shift(gesture.dragOffset),
-      isDragging: isDragging,
-    ).paint(canvas, size);
+    SelectionPainter(selectionMarquee: gesture.marquee).paint(canvas, size);
+    final k = 1 / view.value.entry(0, 0).abs();
+    const blue = Color(0xFF2563EB);
+
+    final lasso = gesture.lasso;
+    if (lasso != null && lasso.length > 1) {
+      final path = Path()..addPolygon(lasso, true);
+      canvas.drawPath(path, Paint()..color = const Color(0x1F3B82F6));
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = blue
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6 * k,
+      );
+    }
+
+    final b = bounds;
+    if (b == null) return;
+    final xf = gesture.xf;
+    final corners = [
+      for (final c in [b.topLeft, b.topRight, b.bottomRight, b.bottomLeft])
+        xf.apply(c),
+    ];
+    final line = Paint()
+      ..color = blue
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 * k;
+    canvas.drawPath(Path()..addPolygon(corners, true), line);
+    // Resize handles at the corners, rotate knob above the top edge.
+    final topMid = xf.apply(b.topCenter);
+    final knob = xf.apply(_WhiteboardCanvasState._rotateKnob(b, k));
+    canvas.drawLine(topMid, knob, line);
+    final fill = Paint()..color = Colors.white;
+    for (final c in corners) {
+      canvas.drawCircle(c, 7 * k, fill);
+      canvas.drawCircle(c, 7 * k, line..strokeWidth = 2 * k);
+    }
+    canvas.drawCircle(knob, 11 * k, Paint()..color = blue);
+    final arrow = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8 * k
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(
+      Rect.fromCircle(center: knob, radius: 5 * k),
+      -2.4,
+      4.4,
+      false,
+      arrow,
+    );
   }
 
   @override
@@ -1358,7 +1689,7 @@ class _DragPreviewPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    canvas.translate(gesture.dragOffset.dx, gesture.dragOffset.dy);
+    canvas.transform(gesture.xf.matrix.storage);
     BoardPainter.paintElements(
       canvas,
       strokes: strokes,
@@ -1382,4 +1713,39 @@ class _SheetClipper extends CustomClipper<Rect> {
 
   @override
   bool shouldReclip(_SheetClipper oldClipper) => oldClipper.sheet != sheet;
+}
+
+enum _SelDrag { move, scale, rotate }
+
+/// A picture on the board, turned about its centre.
+class _BoardImage extends StatelessWidget {
+  final ImageObject image;
+  const _BoardImage({super.key, required this.image});
+
+  @override
+  Widget build(BuildContext context) {
+    final path = AssetStore.resolve(image.path);
+    final placeholder = Container(
+      color: const Color(0x14000000),
+      alignment: Alignment.center,
+      child: const Icon(Icons.image_outlined, color: Colors.grey),
+    );
+    return Positioned.fromRect(
+      rect: image.rect,
+      child: IgnorePointer(
+        child: Transform.rotate(
+          angle: image.rotation,
+          child: path == null
+              ? placeholder
+              : Image.file(
+                  File(path),
+                  fit: BoxFit.fill,
+                  gaplessPlayback: true,
+                  filterQuality: FilterQuality.medium,
+                  errorBuilder: (_, _, _) => placeholder,
+                ),
+        ),
+      ),
+    );
+  }
 }
